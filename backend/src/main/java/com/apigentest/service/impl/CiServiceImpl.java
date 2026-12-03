@@ -4,6 +4,7 @@ import com.apigentest.common.BusinessException;
 import com.apigentest.common.ErrorCode;
 import com.apigentest.common.UserContext;
 import com.apigentest.dto.RunRequestDTO;
+import com.apigentest.dto.UiScopeDTO;
 import com.apigentest.entity.Project;
 import com.apigentest.entity.SysConfig;
 import com.apigentest.entity.User;
@@ -13,6 +14,7 @@ import com.apigentest.mapper.UserMapper;
 import com.apigentest.service.AuditService;
 import com.apigentest.service.CiService;
 import com.apigentest.service.ExecutionService;
+import com.apigentest.service.UiExecutionService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,15 +40,18 @@ public class CiServiceImpl implements CiService {
 
     private final SysConfigMapper sysConfigMapper;
     private final ExecutionService executionService;
+    private final UiExecutionService uiExecutionService;
     private final ProjectMapper projectMapper;
     private final UserMapper userMapper;
     private final AuditService auditService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public CiServiceImpl(SysConfigMapper sysConfigMapper, ExecutionService executionService,
-                         ProjectMapper projectMapper, UserMapper userMapper, AuditService auditService) {
+                         UiExecutionService uiExecutionService, ProjectMapper projectMapper,
+                         UserMapper userMapper, AuditService auditService) {
         this.sysConfigMapper = sysConfigMapper;
         this.executionService = executionService;
+        this.uiExecutionService = uiExecutionService;
         this.projectMapper = projectMapper;
         this.userMapper = userMapper;
         this.auditService = auditService;
@@ -97,6 +102,10 @@ public class CiServiceImpl implements CiService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "CI Token 无效或未配置，请到系统设置中重新生成");
         }
         Long operatorId = resolveOperator(dto.getProjectId());
+        if (dto.getExecType() != null && dto.getExecType() == 2) {
+            return uiExecutionService.runBySystem(dto.getProjectId(), operatorId,
+                    UiScopeDTO.from(dto.getScope()), 3, null);
+        }
         return executionService.runBySystem(dto, 3, operatorId, null);
     }
 

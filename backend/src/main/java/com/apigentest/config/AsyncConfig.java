@@ -35,4 +35,19 @@ public class AsyncConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * UI 执行独立线程池：容量固定为 1，浏览器串行执行，
+     * 避免浏览器进程占用影响接口执行的并发能力
+     */
+    @Bean("uiExecutionExecutor")
+    public Executor uiExecutionExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(1);
+        executor.setMaxPoolSize(1);
+        executor.setQueueCapacity(20);
+        executor.setThreadNamePrefix("ui-exec-");
+        executor.initialize();
+        return executor;
+    }
 }

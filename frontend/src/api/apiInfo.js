@@ -14,3 +14,7 @@ export const listApis = (projectId, params) => request.get(`/projects/${projectI
 export const getApiDetail = (apiId) => request.get(`/apis/${apiId}`)
 export const getApiCoverage = (projectId) => request.get(`/projects/${projectId}/coverage`)
 export const batchDeleteApis = (ids) => request.delete('/apis/batch', { data: { ids } })
+
+// AI 生成中文接口名称：一次一批，前端分批调用（LLM 耗时较长，单独放宽超时）
+export const translateApiSummaries = (ids) =>
+  request.post('/apis/translate-summaries', { ids }, { timeout: 60000 })

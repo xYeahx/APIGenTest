@@ -21,6 +21,12 @@ public class ExecutionDetail {
 
     private Long caseId;
 
+    /** UI 场景ID（exec_type=2 时有效，场景删除后置空） */
+    private Long scenarioId;
+
+    /** UI 场景名快照（场景删除后历史明细仍可读） */
+    private String scenarioName;
+
     /** 1 通过 / 2 失败 / 3 异常 */
     private Integer status;
 

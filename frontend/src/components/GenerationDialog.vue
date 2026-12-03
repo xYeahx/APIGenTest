@@ -2,6 +2,8 @@
 import { ref, computed, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { submitGeneration, getGeneration, confirmGeneration } from '../api/generation'
+import MethodTag from './MethodTag.vue'
+import ScenarioTag from './ScenarioTag.vue'
 
 const props = defineProps({
   projectId: { type: Number, required: true },
@@ -18,8 +20,6 @@ const taskId = ref('')
 const businessDesc = ref('')
 let timer = null
 
-const scenarioTypeLabel = { normal: '正常', boundary: '边界', exception: '异常' }
-const methodType = (m) => ({ GET: '', POST: 'success', PUT: 'warning', DELETE: 'danger', PATCH: 'info' })[m] || 'info'
 const isRunning = computed(() => ['PENDING', 'RUNNING'].includes(task.value?.status))
 const isFinished = computed(() => ['SUCCESS', 'PARTIAL_FAILED', 'FAILED'].includes(task.value?.status))
 const canConfirm = computed(() => ['SUCCESS', 'PARTIAL_FAILED'].includes(task.value?.status) && task.value?.status !== 'CONFIRMED')
@@ -106,7 +106,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="isRunning" style="text-align: center; padding: 24px 0">
       <el-progress :percentage="progress" :stroke-width="12" style="max-width: 480px; margin: 0 auto" />
-      <p style="color: #909399; font-size: 13px; margin-top: 12px">
+      <p class="muted" style="font-size: 13px; margin-top: 12px">
         正在为 {{ task.total }} 个接口生成用例，已完成 {{ task.done }}（成功 {{ task.success }} / 失败 {{ task.failed }}）…
       </p>
     </div>
@@ -140,14 +140,12 @@ onBeforeUnmount(() => {
           <el-table-column prop="name" label="用例名" min-width="150" show-overflow-tooltip />
           <el-table-column label="场景" width="70">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.scenarioType === 'exception' ? 'danger' : row.scenarioType === 'boundary' ? 'warning' : 'info'">
-                {{ scenarioTypeLabel[row.scenarioType] || row.scenarioType }}
-              </el-tag>
+              <ScenarioTag :scenario="row.scenarioType" />
             </template>
           </el-table-column>
           <el-table-column label="方法" width="70">
             <template #default="{ row }">
-              <el-tag size="small" :type="methodType(row.method)">{{ row.method }}</el-tag>
+              <MethodTag :method="row.method" />
             </template>
           </el-table-column>
           <el-table-column prop="urlTemplate" label="请求地址" min-width="170" show-overflow-tooltip>

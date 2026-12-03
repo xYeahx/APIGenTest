@@ -6,11 +6,16 @@ import com.apigentest.common.LlmCallException;
 import com.apigentest.entity.Execution;
 import com.apigentest.entity.ExecutionDetail;
 import com.apigentest.entity.FailureAnalysis;
+import com.apigentest.dto.RunRequestDTO;
+import com.apigentest.dto.ScopeDTO;
+import com.apigentest.entity.Environment;
 import com.apigentest.entity.TestCase;
+import com.apigentest.mapper.EnvironmentMapper;
 import com.apigentest.mapper.ExecutionDetailMapper;
 import com.apigentest.mapper.ExecutionMapper;
 import com.apigentest.mapper.FailureAnalysisMapper;
 import com.apigentest.mapper.TestCaseMapper;
+import com.apigentest.service.ExecutionService;
 import com.apigentest.service.FailureAnalysisService;
 import com.apigentest.service.ProjectService;
 import com.apigentest.service.llm.LlmClient;
@@ -24,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -56,20 +62,25 @@ public class FailureAnalysisServiceImpl implements FailureAnalysisService {
     private final ExecutionMapper executionMapper;
     private final TestCaseMapper testCaseMapper;
     private final FailureAnalysisMapper failureAnalysisMapper;
+    private final EnvironmentMapper environmentMapper;
     private final ProjectService projectService;
+    private final ExecutionService executionService;
     private final LlmClient llmClient;
     private final LlmConfigService llmConfigService;
     private final ObjectMapper objectMapper;
 
     public FailureAnalysisServiceImpl(ExecutionDetailMapper detailMapper, ExecutionMapper executionMapper,
                                       TestCaseMapper testCaseMapper, FailureAnalysisMapper failureAnalysisMapper,
-                                      ProjectService projectService, LlmClient llmClient,
+                                      EnvironmentMapper environmentMapper, ProjectService projectService,
+                                      ExecutionService executionService, LlmClient llmClient,
                                       LlmConfigService llmConfigService, ObjectMapper objectMapper) {
         this.detailMapper = detailMapper;
         this.executionMapper = executionMapper;
         this.testCaseMapper = testCaseMapper;
         this.failureAnalysisMapper = failureAnalysisMapper;
+        this.environmentMapper = environmentMapper;
         this.projectService = projectService;
+        this.executionService = executionService;
         this.llmClient = llmClient;
         this.llmConfigService = llmConfigService;
         this.objectMapper = objectMapper;
@@ -168,7 +179,57 @@ public class FailureAnalysisServiceImpl implements FailureAnalysisService {
         return toVO(fa, tc, detail);
     }
 
+    @Override
+    public Long rerun(Long detailId, Long environmentId) {
+        ExecutionDetail detail = requireDetail(detailId, ProjectService.LEVEL_WRITE);
+        if (detail.getCaseId() == null) {
+            throw new BusinessException(ErrorCode.ILLEGAL_STATE, "该明细对应的用例已删除，无法重新执行");
+        }
+        TestCase tc = testCaseMapper.selectById(detail.getCaseId());
+        if (tc == null || tc.getStatus() == null || tc.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.ILLEGAL_STATE, "该明细对应的用例不存在或已被禁用，无法重新执行");
+        }
+        Execution execution = executionMapper.selectById(detail.getExecutionId());
+        Long projectId = execution.getProjectId();
+        Long envId = resolveEnvironment(environmentId, projectId);
+
+        RunRequestDTO dto = new RunRequestDTO();
+        dto.setProjectId(projectId);
+        dto.setEnvironmentId(envId);
+        dto.setExecType(execution.getExecType() == null ? 1 : execution.getExecType());
+        ScopeDTO scope = new ScopeDTO();
+        scope.setType("caseIds");
+        scope.setCaseIds(List.of(tc.getId()));
+        dto.setScope(scope);
+
+        Long newExecutionId = executionService.run(dto);
+        log.info("归因后重新执行失败用例 detailId={} caseId={} projectId={} envId={} newExecutionId={}",
+                detailId, tc.getId(), projectId, envId, newExecutionId);
+        return newExecutionId;
+    }
+
     // ---------- 私有方法 ----------
+
+    /**
+     * 解析重新执行所使用的环境：优先使用调用方显式传入的环境，否则回退到项目首个环境。
+     * 传入的环境必须属于当前项目，避免越权。
+     */
+    private Long resolveEnvironment(Long environmentId, Long projectId) {
+        if (environmentId != null) {
+            Environment env = environmentMapper.selectById(environmentId);
+            if (env == null || !env.getProjectId().equals(projectId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "执行环境不存在或不属于该项目");
+            }
+            return environmentId;
+        }
+        List<Environment> envs = environmentMapper.selectList(new LambdaQueryWrapper<Environment>()
+                .eq(Environment::getProjectId, projectId)
+                .orderByAsc(Environment::getId));
+        if (envs.isEmpty()) {
+            throw new BusinessException(ErrorCode.ENV_NOT_CONFIGURED, "该项目尚未配置执行环境，请先创建环境");
+        }
+        return envs.get(0).getId();
+    }
 
     private ExecutionDetail requireDetail(Long detailId, int level) {
         ExecutionDetail detail = detailMapper.selectById(detailId);

@@ -2,6 +2,7 @@ package com.apigentest.service.impl;
 
 import com.apigentest.common.BusinessException;
 import com.apigentest.common.ErrorCode;
+import com.apigentest.common.LlmCallException;
 import com.apigentest.common.OpenApiParser;
 import com.apigentest.entity.ApiInfo;
 import com.apigentest.entity.TestCase;
@@ -9,12 +10,17 @@ import com.apigentest.mapper.ApiInfoMapper;
 import com.apigentest.mapper.TestCaseMapper;
 import com.apigentest.service.ApiService;
 import com.apigentest.service.ProjectService;
+import com.apigentest.service.llm.LlmClient;
+import com.apigentest.service.llm.LlmConfigService;
 import com.apigentest.vo.ApiCoverageVO;
 import com.apigentest.vo.ApiInfoVO;
+import com.apigentest.vo.ApiNameVO;
 import com.apigentest.vo.ImportResultVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,8 +36,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -39,21 +47,40 @@ public class ApiServiceImpl implements ApiService {
 
     private static final int FETCH_TIMEOUT_MS = 15_000;
 
+    /** 「AI 中文名称」系统提示：只输出严格 JSON 数组 */
+    private static final String TRANSLATE_SYSTEM_PROMPT = """
+            你是 API 文档翻译助手。把给定的接口名称（summary）翻译成简洁、专业的简体中文。
+            要求：
+            1. 名称用于列表展示，控制在 20 个汉字以内，不要包含 URL、HTTP 方法，结尾不加标点；
+            2. 保留专有名词与版本号（如 OAuth、JSON、v2）；
+            3. summary 为空时，根据请求方法与路径、描述自行概括一个中文名称；
+            4. 必须只输出一个 JSON 数组，禁止输出 markdown 代码块、注释或任何解释文字。
+            输出格式（严格）：
+            [{"id":<接口ID数字>,"name":"<中文名称>"}]
+            """;
+
     private final ApiInfoMapper apiInfoMapper;
     private final TestCaseMapper testCaseMapper;
     private final ProjectService projectService;
     private final OpenApiParser openApiParser;
+    private final LlmClient llmClient;
+    private final LlmConfigService llmConfigService;
+    private final ObjectMapper objectMapper;
 
     /** SSRF 防护开关：为 true 时禁止导入内网/保留地址的文档（生产环境保持 true） */
     @Value("${app.import.block-private:true}")
     private boolean blockPrivateImport;
 
     public ApiServiceImpl(ApiInfoMapper apiInfoMapper, TestCaseMapper testCaseMapper,
-                          ProjectService projectService, OpenApiParser openApiParser) {
+                          ProjectService projectService, OpenApiParser openApiParser,
+                          LlmClient llmClient, LlmConfigService llmConfigService, ObjectMapper objectMapper) {
         this.apiInfoMapper = apiInfoMapper;
         this.testCaseMapper = testCaseMapper;
         this.projectService = projectService;
         this.openApiParser = openApiParser;
+        this.llmClient = llmClient;
+        this.llmConfigService = llmConfigService;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -273,6 +300,134 @@ public class ApiServiceImpl implements ApiService {
                 .in(TestCase::getApiId, ids)
                 .set(TestCase::getApiId, null));
         apiInfoMapper.deleteBatchIds(ids);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public List<ApiNameVO> translateSummaries(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "请至少选择一个接口");
+        }
+        List<ApiInfo> apis = apiInfoMapper.selectBatchIds(ids);
+        if (apis.isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "接口不存在");
+        }
+        // 权限校验：按项目分组检查归属
+        apis.stream().map(ApiInfo::getProjectId).distinct().forEach(projectService::requireWrite);
+
+        String apiKey = llmConfigService.getApiKey();
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new BusinessException(ErrorCode.LLM_NOT_CONFIGURED, "LLM API Key 未配置，请管理员在系统配置中设置");
+        }
+        Map<Long, String> names = translate(apis, apiKey, llmConfigService.getBaseUrl(), llmConfigService.getModel());
+
+        List<ApiNameVO> result = new ArrayList<>();
+        for (ApiInfo api : apis) {
+            String name = names.get(api.getId());
+            if (name == null) {
+                continue;
+            }
+            // 只更新名称字段，避免整行回写把 spec（大文本）一起写回
+            apiInfoMapper.update(null, new LambdaUpdateWrapper<ApiInfo>()
+                    .eq(ApiInfo::getId, api.getId())
+                    .set(ApiInfo::getSummary, name));
+            ApiNameVO vo = new ApiNameVO();
+            vo.setId(api.getId());
+            vo.setSummary(name);
+            result.add(vo);
+        }
+        if (result.isEmpty()) {
+            throw new BusinessException(ErrorCode.LLM_VALIDATE_FAILED, "模型未返回有效的中文名称，请重试");
+        }
+        return result;
+    }
+
+    /** 调 LLM 翻译接口名称，失败按配置重试；返回 id → 中文名称 */
+    private Map<Long, String> translate(List<ApiInfo> apis, String apiKey, String baseUrl, String model) {
+        String userContent = buildTranslateContent(apis);
+        int maxRetry = llmConfigService.getMaxRetry();
+        Exception last = null;
+        for (int attempt = 0; attempt <= maxRetry; attempt++) {
+            try {
+                // 翻译是确定性任务，temperature 固定 0
+                String content = llmClient.chat(TRANSLATE_SYSTEM_PROMPT, userContent, apiKey, baseUrl, model, 0);
+                return parseNames(content, apis);
+            } catch (LlmCallException e) {
+                last = e;
+            } catch (BusinessException e) {
+                last = e;
+                userContent += "\n\n上次输出无法解析：" + e.getMessage() + "。请修正后重新只输出 JSON 数组。";
+            }
+        }
+        throw new BusinessException(ErrorCode.LLM_CALL_FAILED, "接口名称翻译失败（已重试 " + maxRetry + " 次）："
+                + (last == null ? "未知错误" : last.getMessage()));
+    }
+
+    private String buildTranslateContent(List<ApiInfo> apis) {
+        StringBuilder sb = new StringBuilder("请翻译下列接口的名称，输出 JSON 数组：\n");
+        for (ApiInfo api : apis) {
+            sb.append("{id=").append(api.getId())
+                    .append(", method=").append(api.getMethod())
+                    .append(", path=").append(api.getPath())
+                    .append(", summary=").append(api.getSummary() == null ? "" : api.getSummary())
+                    .append(", description=").append(truncateDesc(api.getDescription()))
+                    .append("}\n");
+        }
+        return sb.toString();
+    }
+
+    private String truncateDesc(String desc) {
+        if (desc == null) {
+            return "";
+        }
+        String t = desc.replaceAll("\\s+", " ").trim();
+        return t.length() <= 200 ? t : t.substring(0, 200);
+    }
+
+    /** 解析模型输出：容忍 ```json 代码块，只接受本次请求内、长度合规的名称（summary 字段长度 200） */
+    private Map<Long, String> parseNames(String content, List<ApiInfo> apis) {
+        Set<Long> allowed = apis.stream().map(ApiInfo::getId).collect(Collectors.toSet());
+        JsonNode root;
+        try {
+            root = objectMapper.readTree(stripFences(content));
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.LLM_VALIDATE_FAILED, "模型输出不是合法 JSON");
+        }
+        JsonNode array = root.isArray() ? root : root.path("results");
+        if (!array.isArray()) {
+            throw new BusinessException(ErrorCode.LLM_VALIDATE_FAILED, "模型输出缺少名称数组");
+        }
+        Map<Long, String> names = new HashMap<>();
+        for (JsonNode item : array) {
+            long id = item.path("id").asLong(0);
+            String name = item.path("name").asText("").trim();
+            if (id == 0 || name.isEmpty() || name.length() > 200 || !allowed.contains(id)) {
+                continue;
+            }
+            names.put(id, name);
+        }
+        if (names.isEmpty()) {
+            throw new BusinessException(ErrorCode.LLM_VALIDATE_FAILED, "模型未返回任何有效的中文名称");
+        }
+        return names;
+    }
+
+    private String stripFences(String content) {
+        if (content == null) {
+            return "";
+        }
+        String t = content.trim();
+        if (t.startsWith("```")) {
+            int nl = t.indexOf('\n');
+            if (nl > 0) {
+                t = t.substring(nl + 1);
+            }
+            if (t.endsWith("```")) {
+                t = t.substring(0, t.length() - 3);
+            }
+            t = t.trim();
+        }
+        return t;
     }
 
     /** 统计指定接口集合中每个接口已关联的用例数 */

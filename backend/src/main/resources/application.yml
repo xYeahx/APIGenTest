@@ -42,6 +42,13 @@ app:
   import:
     # SSRF 防护：为 true 时禁止导入内网/保留地址的文档（生产保持 true）
     block-private: true
+  captcha:
+    # 登录图形验证码：答案存 Redis、一次性消费，默认 3 分钟有效
+    ttl-seconds: 180
+    # true=每次登录都必须输入验证码；false=同一用户名连续失败达到阈值后才强制（兼容 CI / 回归脚本）
+    require-always: false
+    fail-threshold: 3
+    fail-window-seconds: 900
 
 llm:
   base-url: https://dashscope.aliyuncs.com/compatible-mode/v1

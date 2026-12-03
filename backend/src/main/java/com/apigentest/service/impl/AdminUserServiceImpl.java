@@ -94,6 +94,8 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "密码长度需为 6~20 位");
         }
         target.setPassword(passwordEncoder.encode(pwd));
+        // 重置密码后吊销该用户已签发的 JWT，强制其重新登录
+        target.setTokenVersion((target.getTokenVersion() == null ? 1 : target.getTokenVersion()) + 1);
         userMapper.updateById(target);
         auditService.log("RESET_PASSWORD", "user:" + id,
                 "username=" + target.getUsername() + ", 重置为" + (DEFAULT_PASSWORD.equals(pwd) ? "默认密码" : "自定义密码"));

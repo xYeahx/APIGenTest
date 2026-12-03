@@ -1,8 +1,10 @@
 -- =====================================================================
 -- APIGenTest 数据库建表脚本
--- 对应《需求与设计文档》第二部分 2.1 核心表（含 v2 团队协作与 P2 实验表，共 14 张）
+-- 对应《需求与设计文档》第二部分 2.1 核心表（含 v2 团队协作、P2 实验与 v3 Web UI 自动化表，共 18 张）
 -- 适用 MySQL 8.0+，字符集 utf8mb4
--- 版本 v0.5 | 2026-08-20（新增 audit_log 审计日志表；清理 generation_record 重复残留）
+-- 版本 v0.6 | 2026-09-23（并入 v3 Web UI 自动化模块：表15~表18 ui_element / ui_scenario /
+--   ui_step / ui_step_result，以及 execution.exec_type、scheduled_task.exec_type、
+--   execution_detail.scenario_id、execution_detail.scenario_name；对应增量脚本 09_ui_test.sql）
 -- =====================================================================
 CREATE DATABASE IF NOT EXISTS apigentest
   DEFAULT CHARACTER SET utf8mb4
@@ -21,6 +23,7 @@ CREATE TABLE IF NOT EXISTS `user` (
   phone      VARCHAR(50)  DEFAULT NULL COMMENT '联系方式',
   role       TINYINT      NOT NULL DEFAULT 1 COMMENT '1 普通用户 / 2 管理员 / 3 超级管理员',
   status     TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 禁用',
+  token_version INT       NOT NULL DEFAULT 1 COMMENT '令牌版本：+1 使该用户已签发的 JWT 全部失效',
   created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
@@ -132,6 +135,7 @@ CREATE TABLE IF NOT EXISTS test_case (
 CREATE TABLE IF NOT EXISTS execution (
   id           BIGINT   NOT NULL AUTO_INCREMENT COMMENT '执行ID',
   project_id   BIGINT   NOT NULL COMMENT '所属项目',
+  exec_type    TINYINT  NOT NULL DEFAULT 1 COMMENT '执行类型：1 接口 / 2 UI',
   trigger_type TINYINT  NOT NULL DEFAULT 1 COMMENT '1 手动 / 2 定时 / 3 CI',
   status       TINYINT  NOT NULL DEFAULT 0 COMMENT '0 执行中 / 1 完成',
   total_cases  INT      NOT NULL DEFAULT 0 COMMENT '总数',
@@ -154,6 +158,8 @@ CREATE TABLE IF NOT EXISTS execution_detail (
   id             BIGINT   NOT NULL AUTO_INCREMENT COMMENT '明细ID',
   execution_id   BIGINT   NOT NULL COMMENT '所属执行',
   case_id        BIGINT   DEFAULT NULL COMMENT '执行的用例（用例删除后置空）',
+  scenario_id    BIGINT   DEFAULT NULL COMMENT 'UI 场景ID（exec_type=2 时有效，场景删除后置空）',
+  scenario_name  VARCHAR(100) DEFAULT NULL COMMENT 'UI 场景名快照（场景删除后历史明细仍可读）',
   status         TINYINT  NOT NULL DEFAULT 1 COMMENT '1 通过 / 2 失败 / 3 异常',
   request_text   MEDIUMTEXT COMMENT '实际发送的完整请求',
   response_text  MEDIUMTEXT COMMENT '完整响应',
@@ -164,6 +170,7 @@ CREATE TABLE IF NOT EXISTS execution_detail (
   PRIMARY KEY (id),
   KEY idx_execution_id (execution_id),
   KEY idx_case_id (case_id),
+  KEY idx_scenario_id (scenario_id),
   KEY idx_exec_status (execution_id, status),
   CONSTRAINT fk_detail_exec FOREIGN KEY (execution_id) REFERENCES execution (id),
   CONSTRAINT fk_detail_case FOREIGN KEY (case_id) REFERENCES test_case (id) ON DELETE SET NULL
@@ -192,6 +199,7 @@ CREATE TABLE IF NOT EXISTS failure_analysis (
 CREATE TABLE IF NOT EXISTS scheduled_task (
   id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '任务ID',
   project_id     BIGINT       NOT NULL COMMENT '所属项目',
+  exec_type      TINYINT      NOT NULL DEFAULT 1 COMMENT '执行类型：1 接口 / 2 UI',
   name           VARCHAR(100) NOT NULL COMMENT '任务名',
   cron           VARCHAR(50)  NOT NULL COMMENT 'cron 表达式',
   environment_id BIGINT       DEFAULT NULL COMMENT '执行环境',
@@ -280,3 +288,107 @@ CREATE TABLE IF NOT EXISTS audit_log (
   KEY idx_user_id (user_id),
   KEY idx_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='管理操作审计日志表';
+-- =====================================================================
+-- v3 增量：Web UI 自动化测试模块（元素库 / 场景 / 步骤 / 步骤结果）
+-- 一次 UI 执行粒度 = 场景：execution_detail 一行 = 一个场景，步骤结果落在 ui_step_result
+-- =====================================================================
+-- ---------------------------------------------------------------------
+-- 表15 ui_element UI 元素库表
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ui_element (
+  id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '元素ID',
+  project_id    BIGINT       NOT NULL COMMENT '所属项目',
+  name          VARCHAR(100) NOT NULL COMMENT '元素名称（项目内唯一）',
+  page_url      VARCHAR(500) DEFAULT NULL COMMENT '所属页面（便于归类，可空）',
+  locator_type  VARCHAR(20)  NOT NULL DEFAULT 'css' COMMENT '定位方式：css / xpath / text',
+  locator_value VARCHAR(500) NOT NULL COMMENT '定位表达式',
+  description   VARCHAR(255) DEFAULT NULL COMMENT '说明',
+  status        TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 禁用',
+  creator_id    BIGINT       DEFAULT NULL COMMENT '创建人',
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_project_name (project_id, name),
+  KEY idx_project_status (project_id, status),
+  CONSTRAINT fk_ui_element_project FOREIGN KEY (project_id) REFERENCES project (id),
+  CONSTRAINT fk_ui_element_creator FOREIGN KEY (creator_id) REFERENCES `user` (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='UI 元素库表';
+-- ---------------------------------------------------------------------
+-- 表16 ui_scenario UI 场景表
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ui_scenario (
+  id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '场景ID',
+  project_id     BIGINT       NOT NULL COMMENT '所属项目',
+  environment_id BIGINT       DEFAULT NULL COMMENT '绑定环境（提供被测站点 baseUrl 与变量）',
+  name           VARCHAR(100) NOT NULL COMMENT '场景名',
+  description    VARCHAR(500) DEFAULT NULL COMMENT '场景说明',
+  pre_case_ids   TEXT         COMMENT '前置接口用例ID数组（JSON），执行前串行执行并注入提取变量',
+  config         TEXT         COMMENT '运行配置（JSON）：browser/headless/window*/stepTimeoutMs/screenshotOnFail 等',
+  status         TINYINT      NOT NULL DEFAULT 1 COMMENT '1 启用 / 0 禁用',
+  creator_id     BIGINT       DEFAULT NULL COMMENT '创建人',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_project_status (project_id, status),
+  CONSTRAINT fk_ui_scenario_project FOREIGN KEY (project_id) REFERENCES project (id),
+  CONSTRAINT fk_ui_scenario_env     FOREIGN KEY (environment_id) REFERENCES environment (id),
+  CONSTRAINT fk_ui_scenario_creator FOREIGN KEY (creator_id) REFERENCES `user` (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='UI 场景表';
+-- ---------------------------------------------------------------------
+-- 表17 ui_step UI 场景步骤表
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ui_step (
+  id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '步骤ID',
+  scenario_id BIGINT       NOT NULL COMMENT '所属场景',
+  seq         INT          NOT NULL COMMENT '步骤序号（场景内从 1 递增）',
+  name        VARCHAR(100) DEFAULT NULL COMMENT '步骤名称（留空按类型自动生成）',
+  step_type   VARCHAR(20)  NOT NULL COMMENT 'navigate / input / click / wait / assert',
+  element_id  BIGINT       DEFAULT NULL COMMENT '关联元素库（页面级步骤可空）',
+  params      TEXT         COMMENT '步骤参数（JSON）',
+  asserts     TEXT         COMMENT '断言数组（JSON），可挂在任意步骤；assert 步骤必填',
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_scenario_seq (scenario_id, seq),
+  KEY idx_element_id (element_id),
+  CONSTRAINT fk_ui_step_scenario FOREIGN KEY (scenario_id) REFERENCES ui_scenario (id) ON DELETE CASCADE,
+  CONSTRAINT fk_ui_step_element  FOREIGN KEY (element_id) REFERENCES ui_element (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='UI 场景步骤表';
+-- ---------------------------------------------------------------------
+-- 表18 ui_step_result UI 步骤执行结果表
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ui_step_result (
+  id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '步骤结果ID',
+  detail_id       BIGINT       NOT NULL COMMENT '所属执行明细（一场景一条）',
+  execution_id    BIGINT       NOT NULL COMMENT '所属执行（冗余，便于按执行查询）',
+  step_id         BIGINT       DEFAULT NULL COMMENT '步骤（步骤删除后置空）',
+  seq             INT          NOT NULL COMMENT '步骤序号（快照）',
+  step_name       VARCHAR(100) DEFAULT NULL COMMENT '步骤名称（快照）',
+  step_type       VARCHAR(20)  NOT NULL COMMENT '步骤类型（快照）',
+  status          TINYINT      NOT NULL DEFAULT 1 COMMENT '1 通过 / 2 失败 / 3 异常',
+  error_message   MEDIUMTEXT   COMMENT '失败信息（含断言期望值与实际值）',
+  screenshot_path VARCHAR(300) DEFAULT NULL COMMENT '截图相对路径，如 /uploads/ui-screenshot/202609/3/step-4.png',
+  page_url        VARCHAR(500) DEFAULT NULL COMMENT '执行到该步骤时的页面地址',
+  duration_ms     BIGINT       DEFAULT NULL COMMENT '单步耗时（毫秒）',
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '记录时间',
+  PRIMARY KEY (id),
+  KEY idx_detail_id (detail_id),
+  KEY idx_execution_id (execution_id),
+  CONSTRAINT fk_ui_step_result_detail FOREIGN KEY (detail_id) REFERENCES execution_detail (id),
+  CONSTRAINT fk_ui_step_result_exec   FOREIGN KEY (execution_id) REFERENCES execution (id),
+  CONSTRAINT fk_ui_step_result_step   FOREIGN KEY (step_id) REFERENCES ui_step (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='UI 步骤执行结果表';
+
+-- ---------------------------------------------------------------------
+-- execution_detail.scenario_id 的外键：ui_scenario 刚建成，此处补上（避免建表时的前向引用）
+-- 用 information_schema 判存，重复执行 01_schema.sql 也不会报错
+-- ---------------------------------------------------------------------
+SET @fk_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'execution_detail'
+    AND CONSTRAINT_NAME = 'fk_detail_scenario'
+);
+SET @ddl := IF(@fk_exists = 0,
+  'ALTER TABLE execution_detail ADD CONSTRAINT fk_detail_scenario FOREIGN KEY (scenario_id) REFERENCES ui_scenario (id) ON DELETE SET NULL',
+  'SELECT ''fk_detail_scenario already exists'' AS skip_msg');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;

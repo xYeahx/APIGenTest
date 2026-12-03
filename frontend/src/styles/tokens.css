@@ -1,0 +1,247 @@
+/* ============================================================
+ * 设计令牌（Design Tokens）
+ * 1) 定义全站统一的颜色 / 圆角 / 阴影 / 间距 / 字号
+ * 2) 覆盖 Element Plus 的 CSS 变量，使组件库跟随同一套语言
+ * 引用顺序：element-plus/dist/index.css -> 本文件 -> style.css
+ * 约定：卡片 = 1px 细边框 + shadow-sm，不使用大投影
+ * ============================================================ */
+
+:root {
+  /* ---------- 品牌色（全站唯一强调色） ---------- */
+  --brand-50: #eef4ff;
+  --brand-100: #d7e5ff;
+  --brand-200: #b9d3ff;
+  --brand-500: #2f6fed;
+  --brand-600: #2560d8;
+  --brand-700: #1d4ed8;
+
+  /* ---------- 语义色（每色一组：主色 / 文字 / 底色 / 描边） ---------- */
+  --success: #16a34a;
+  --success-text: #15803d;
+  --success-bg: #e8f8ee;
+  --success-line: #bfe9cf;
+  --warning: #d97706;
+  --warning-text: #a15c07;
+  --warning-bg: #fef3e2;
+  --warning-line: #f6d9ae;
+  --danger: #dc2626;
+  --danger-text: #b91c1c;
+  --danger-bg: #fdecec;
+  --danger-line: #f7c9c9;
+  --info: #64748b;
+  --info-text: #475569;
+  --info-bg: #f1f5f9;
+  --info-line: #dde3ea;
+  --violet: #7c3aed;
+  --violet-text: #5b21b6;
+  --violet-bg: #f3eeff;
+  --violet-line: #ddd0fb;
+
+  /* ---------- 文字 / 表面 / 边框 ---------- */
+  --text-1: #0f172a;
+  --text-2: #475569;
+  --text-3: #94a3b8;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --canvas: #f6f8fb;
+  --border: #e6ebf2;
+  --border-strong: #d8e0ea;
+  /* 实心色块（如「异常」场景标签）上的文字色 */
+  --on-solid: #ffffff;
+
+  /* ---------- 圆角 / 阴影 / 动效 ---------- */
+  --r-card: 10px;
+  --r-ctl: 8px;
+  --r-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.09);
+  --dur: 120ms;
+  /* 需要被看见的过渡（进场、内容替换）用这个更慢的档位，不用于日常交互反馈 */
+  --dur-slow: 240ms;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---------- 间距（全站只使用这一组数值） ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---------- 字体 / 布局尺寸 ---------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+  --font-mono: Consolas, 'JetBrains Mono', Menlo, 'Courier New', monospace;
+  --layout-aside: 216px;
+  --layout-aside-collapsed: 64px;
+  --layout-header: 64px;
+  /* 主内容区最大宽度：超宽屏上表格列会被拉得过散（数字列之间空一大片），限宽后一行更好扫。
+     取值必须 ≥ 最宽表格的最小列宽合计（定时任务表 1280px），否则会多出横向滚动条。 */
+  --layout-content-max: 1400px;
+
+  /* ============================================================
+   * Element Plus 变量覆盖
+   * ============================================================ */
+  --el-font-family: var(--font-sans);
+  --el-font-size-base: 14px;
+  --el-transition-duration: var(--dur);
+  --el-transition-duration-fast: var(--dur);
+
+  --el-color-primary: var(--brand-500);
+  --el-color-primary-light-3: #6b9bf3;
+  --el-color-primary-light-5: #9dbcf7;
+  --el-color-primary-light-7: #cfdefb;
+  --el-color-primary-light-8: #e2ebfd;
+  --el-color-primary-light-9: var(--brand-50);
+  --el-color-primary-dark-2: var(--brand-600);
+
+  --el-color-success: var(--success);
+  --el-color-success-light-3: #4dbd74;
+  --el-color-success-light-5: #8ed3a7;
+  --el-color-success-light-7: #bfe9cf;
+  --el-color-success-light-8: #d7f1e0;
+  --el-color-success-light-9: var(--success-bg);
+  --el-color-success-dark-2: var(--success-text);
+
+  --el-color-warning: var(--warning);
+  --el-color-warning-light-3: #e3a03f;
+  --el-color-warning-light-5: #ecc084;
+  --el-color-warning-light-7: #f6d9ae;
+  --el-color-warning-light-8: #fae5c5;
+  --el-color-warning-light-9: var(--warning-bg);
+  --el-color-warning-dark-2: var(--warning-text);
+
+  --el-color-danger: var(--danger);
+  --el-color-danger-light-3: #e75757;
+  --el-color-danger-light-5: #ee9494;
+  --el-color-danger-light-7: #f7c9c9;
+  --el-color-danger-light-8: #fadcdc;
+  --el-color-danger-light-9: var(--danger-bg);
+  --el-color-danger-dark-2: var(--danger-text);
+
+  --el-color-info: var(--info);
+  --el-color-info-light-3: #93a2b3;
+  --el-color-info-light-5: #b4bfcc;
+  --el-color-info-light-7: #dde3ea;
+  --el-color-info-light-8: #eaeff4;
+  --el-color-info-light-9: var(--info-bg);
+  --el-color-info-dark-2: var(--info-text);
+
+  --el-text-color-primary: var(--text-1);
+  --el-text-color-regular: var(--text-2);
+  --el-text-color-secondary: var(--text-3);
+  --el-text-color-placeholder: #b6c2d1;
+  --el-text-color-disabled: #c3ccd8;
+
+  --el-border-color: var(--border-strong);
+  --el-border-color-light: var(--border);
+  --el-border-color-lighter: var(--border);
+  --el-border-color-extra-light: var(--border);
+  --el-border-color-hover: var(--brand-500);
+  --el-border-radius-base: var(--r-ctl);
+  --el-border-radius-small: 6px;
+
+  --el-fill-color: var(--surface-2);
+  --el-fill-color-light: var(--surface-2);
+  --el-fill-color-lighter: var(--surface-2);
+  --el-fill-color-blank: var(--surface);
+  --el-bg-color: var(--surface);
+  --el-bg-color-page: var(--canvas);
+  --el-bg-color-overlay: var(--surface);
+
+  --el-box-shadow: var(--shadow-md);
+  --el-box-shadow-light: var(--shadow-sm);
+  --el-box-shadow-lighter: var(--shadow-sm);
+
+  --el-card-border-color: var(--border);
+  --el-card-border-radius: var(--r-card);
+  --el-menu-active-color: var(--brand-600);
+  --el-menu-hover-bg-color: var(--surface-2);
+  --el-menu-item-height: 40px;
+
+  --el-table-header-text-color: var(--text-3);
+  --el-table-header-bg-color: var(--surface-2);
+  --el-table-border-color: var(--border);
+  --el-table-row-hover-bg-color: var(--surface-2);
+  --el-table-text-color: var(--text-2);
+
+  --el-popover-border-radius: var(--r-card);
+}
+
+/* ============================================================
+ * 全局微调：让 Element Plus 组件落在同一套视觉语言里
+ * ============================================================ */
+
+/* 卡片：细边框 + 极轻阴影，禁止大投影 */
+.el-card {
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--dur) var(--ease);
+}
+
+.el-card__header {
+  padding: 13px 16px;
+  border-bottom-color: var(--border);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.el-card__body {
+  padding: 16px;
+}
+
+/* 表格：表头压暗压小，数据行提亮 */
+.el-table th.el-table__cell {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  background: var(--surface-2);
+}
+
+.el-table td.el-table__cell {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 标签统一胶囊形，状态靠「色 + 形 + 文案」三重编码 */
+.el-tag {
+  border-radius: var(--r-pill);
+  font-weight: 500;
+}
+
+/* 输入类控件聚焦时给一圈主色光环 */
+.el-input__wrapper.is-focus,
+.el-textarea__inner:focus,
+.el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.14) !important;
+}
+
+/* 对话框 / 抽屉统一圆角与阴影 */
+.el-dialog,
+.el-drawer {
+  border-radius: var(--r-card);
+}
+
+.el-dialog {
+  box-shadow: var(--shadow-md);
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #dbe2ea;
+  border-radius: var(--r-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #c6d0dc;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

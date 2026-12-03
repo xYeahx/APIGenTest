@@ -3,6 +3,9 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../store/auth'
 import { listNotifications, getUnreadCount, markNotificationRead, markAllNotificationsRead } from '../api/notification'
+import EmptyState from '../components/EmptyState.vue'
+import RoleTag from '../components/RoleTag.vue'
+import { formatDateTimeShort } from '../utils/datetime'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,16 +17,57 @@ const notifLoading = ref(false)
 const bellVisible = ref(false)
 let timer = null
 
+// ---------- 侧栏折叠（状态持久化，刷新后保持） ----------
+const COLLAPSE_KEY = 'asideCollapsed'
+const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
+
+function toggleCollapse() {
+  collapsed.value = !collapsed.value
+  localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
+}
+
+const isAdmin = computed(() => (authStore.userInfo?.role ?? 0) >= 2)
+
+// 菜单按职责分组：分组标题替代平铺，降低导航的视觉噪音
+const menuGroups = computed(() => {
+  const groups = [
+    { label: '工作台', items: [{ index: '/dashboard', title: '概览', icon: 'DataLine' }] },
+    { label: '项目', items: [{ index: '/projects', title: '项目管理', icon: 'Folder' }] },
+    { label: '账号', items: [{ index: '/profile', title: '个人中心', icon: 'User' }] },
+  ]
+  if (isAdmin.value) {
+    groups.push({
+      label: '管理',
+      items: [
+        { index: '/admin/users', title: '用户管理', icon: 'UserFilled' },
+        { index: '/settings', title: '系统设置', icon: 'Setting' },
+        { index: '/stats', title: '实验统计', icon: 'DataAnalysis' },
+      ],
+    })
+  }
+  return groups
+})
+
 const activeMenu = computed(() => {
   if (route.path.startsWith('/projects')) return '/projects'
   if (route.path.startsWith('/settings')) return '/settings'
   if (route.path.startsWith('/stats')) return '/stats'
+  if (route.path.startsWith('/admin/users')) return '/admin/users'
   return route.path
 })
 
-function formatTime(t) {
-  return t ? t.replace('T', ' ').slice(5, 19) : ''
-}
+// 面包屑只在二级页面出现，一级页面避免与标题重复
+const breadcrumbs = computed(() => {
+  if (route.name === 'project-detail') {
+    return [
+      { label: '项目管理', to: '/projects' },
+      { label: '项目详情', to: '' },
+    ]
+  }
+  return []
+})
+
+const pageTitle = computed(() => route.meta.title || 'APIGenTest')
 
 async function loadUnread() {
   try {
@@ -54,7 +98,10 @@ async function handleNotifClick(item) {
   }
   bellVisible.value = false
   if (item.projectId) {
-    router.push({ path: `/projects/${item.projectId}`, query: { tab: 'exec' } })
+    // 带上执行记录 ID：执行历史页会直接定位到该记录所在页，省去逐页翻找
+    const query = { tab: 'exec' }
+    if (item.executionId) query.executionId = String(item.executionId)
+    router.push({ path: `/projects/${item.projectId}`, query })
   }
 }
 
@@ -64,9 +111,14 @@ async function handleReadAll() {
   unread.value = 0
 }
 
-function handleLogout() {
-  authStore.logout()
+async function handleLogout() {
+  await authStore.logout()
   router.push('/login')
+}
+
+function handleUserCommand(command) {
+  if (command === 'profile') router.push('/profile')
+  if (command === 'logout') handleLogout()
 }
 
 onMounted(() => {
@@ -82,42 +134,52 @@ onUnmounted(() => {
 
 <template>
   <el-container class="layout">
-    <el-aside width="200px" class="aside">
-      <div class="brand">
+    <el-aside :width="collapsed ? 'var(--layout-aside-collapsed)' : 'var(--layout-aside)'" class="aside">
+      <div class="brand" :class="{ collapsed }">
         <span class="brand-mark">{ }</span>
-        <span class="brand-name">APIGenTest</span>
+        <span v-if="!collapsed" class="brand-name">APIGenTest</span>
       </div>
-      <el-menu :default-active="activeMenu" router class="menu">
-        <el-menu-item index="/dashboard">
-          <el-icon><DataLine /></el-icon>
-          <span>概览</span>
-        </el-menu-item>
-        <el-menu-item index="/projects">
-          <el-icon><Folder /></el-icon>
-          <span>项目管理</span>
-        </el-menu-item>
-        <el-menu-item index="/profile">
-          <el-icon><User /></el-icon>
-          <span>个人中心</span>
-        </el-menu-item>
-        <el-menu-item v-if="authStore.userInfo?.role >= 2" index="/admin/users">
-          <el-icon><User /></el-icon>
-          <span>用户管理</span>
-        </el-menu-item>
-        <el-menu-item v-if="authStore.userInfo?.role >= 2" index="/settings">
-          <el-icon><Setting /></el-icon>
-          <span>系统设置</span>
-        </el-menu-item>
-        <el-menu-item v-if="authStore.userInfo?.role >= 2" index="/stats">
-          <el-icon><DataAnalysis /></el-icon>
-          <span>实验统计</span>
-        </el-menu-item>
-      </el-menu>
+
+      <el-scrollbar class="nav-scroll">
+        <el-menu
+          :default-active="activeMenu"
+          router
+          :collapse="collapsed"
+          :collapse-transition="false"
+          class="menu"
+        >
+          <template v-for="group in menuGroups" :key="group.label">
+            <div v-if="!collapsed" class="menu-group-label">{{ group.label }}</div>
+            <el-menu-item v-for="item in group.items" :key="item.index" :index="item.index">
+              <el-icon><component :is="item.icon" /></el-icon>
+              <template #title>{{ item.title }}</template>
+            </el-menu-item>
+          </template>
+        </el-menu>
+      </el-scrollbar>
+
+      <div class="aside-foot">
+        <el-tooltip :content="collapsed ? '展开侧栏' : '收起侧栏'" placement="right">
+          <button class="collapse-btn" type="button" @click="toggleCollapse">
+            <el-icon><Expand v-if="collapsed" /><Fold v-else /></el-icon>
+          </button>
+        </el-tooltip>
+      </div>
     </el-aside>
 
     <el-container>
-      <el-header class="header">
-        <span class="page-title">{{ route.meta.title || 'APIGenTest' }}</span>
+      <el-header height="var(--layout-header)" class="header">
+        <div class="head-left">
+          <div v-if="breadcrumbs.length" class="crumb">
+            <template v-for="(c, i) in breadcrumbs" :key="c.label">
+              <router-link v-if="c.to" class="crumb-link" :to="c.to">{{ c.label }}</router-link>
+              <span v-else class="crumb-current">{{ c.label }}</span>
+              <span v-if="i < breadcrumbs.length - 1" class="crumb-sep">/</span>
+            </template>
+          </div>
+          <div class="page-title">{{ pageTitle }}</div>
+        </div>
+
         <div class="user-area">
           <el-popover v-model:visible="bellVisible" placement="bottom-end" width="380" trigger="click" @show="openBell">
             <template #reference>
@@ -127,7 +189,7 @@ onUnmounted(() => {
             </template>
             <div class="notif-panel">
               <div class="notif-head">
-                <span style="font-weight: 600">通知</span>
+                <span class="notif-head-title">通知</span>
                 <el-button size="small" link type="primary" :disabled="!unread" @click="handleReadAll">
                   全部已读
                 </el-button>
@@ -146,24 +208,45 @@ onUnmounted(() => {
                       <span v-if="n.isRead !== 1" class="dot" />
                     </div>
                     <div class="notif-content">{{ n.content }}</div>
-                    <div class="notif-time">{{ formatTime(n.createdAt) }}</div>
+                    <div class="notif-time">{{ formatDateTimeShort(n.createdAt) }}</div>
                   </div>
                 </template>
-                <el-empty v-else description="暂无通知" :image-size="60" />
+                <EmptyState
+                  v-else
+                  icon="Bell"
+                  title="暂无通知"
+                  description="执行完成、归因确认等事件会推送到这里"
+                />
               </div>
             </div>
           </el-popover>
-          <el-tag v-if="authStore.userInfo?.role === 3" size="small" type="danger">超级管理员</el-tag>
-          <el-tag v-else-if="authStore.userInfo?.role === 2" size="small" type="warning">管理员</el-tag>
-          <el-avatar :size="28" :src="authStore.userInfo?.avatarUrl || undefined" class="header-avatar">
-            {{ (authStore.nickname || '?').slice(0, 1).toUpperCase() }}
-          </el-avatar>
-          <span class="user-nick" style="cursor: pointer" @click="router.push('/profile')">{{ authStore.nickname }}</span>
-          <el-button size="small" @click="handleLogout">退出登录</el-button>
+
+          <el-dropdown trigger="click" @command="handleUserCommand">
+            <div class="user-chip">
+              <el-avatar :size="28" :src="authStore.userInfo?.avatarUrl || undefined" class="header-avatar">
+                {{ (authStore.nickname || '?').slice(0, 1).toUpperCase() }}
+              </el-avatar>
+              <span class="user-nick">{{ authStore.nickname }}</span>
+              <!-- 角色标签与个人中心、用户管理共用同一套颜色字典（utils/role.js）；
+                   普通用户不挂标签，右上角保持干净 -->
+              <RoleTag v-if="(authStore.userInfo?.role ?? 0) >= 2" :role="authStore.userInfo?.role" />
+              <el-icon class="user-caret"><ArrowDown /></el-icon>
+            </div>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+                <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </el-header>
+
       <el-main class="main">
-        <router-view />
+        <div class="main-inner">
+          <!-- 详情页按 id 加 key：同一路由下切换项目时强制重建，避免复用旧实例导致数据串台 -->
+          <router-view :key="route.params.id ?? route.path" />
+        </div>
       </el-main>
     </el-container>
   </el-container>
@@ -174,86 +257,241 @@ onUnmounted(() => {
   min-height: 100vh;
 }
 
+/* ---------------- 侧栏 ---------------- */
 .aside {
-  background: #fff;
-  border-right: 1px solid #e4e7ed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  transition: width var(--dur) var(--ease);
 }
 
 .brand {
-  height: 56px;
+  flex: 0 0 auto;
+  height: var(--layout-header);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px;
-  border-bottom: 1px solid #e4e7ed;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand.collapsed {
+  justify-content: center;
+  padding: 0;
 }
 
 .brand-mark {
-  font-family: Consolas, 'Courier New', monospace;
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: var(--r-ctl);
+  background: var(--brand-50);
+  color: var(--brand-600);
+  font-family: var(--font-mono);
+  font-size: 14px;
   font-weight: 700;
-  color: #409eff;
-  background: #ecf5ff;
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 15px;
 }
 
 .brand-name {
   font-weight: 600;
-  color: #303133;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.nav-scroll {
+  flex: 1;
+  min-height: 0;
 }
 
 .menu {
+  padding: var(--sp-2) var(--sp-2) var(--sp-4);
   border-right: none;
 }
 
+.menu-group-label {
+  padding: var(--sp-3) var(--sp-3) var(--sp-1);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+}
+
+.menu :deep(.el-menu-item) {
+  position: relative;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: var(--r-ctl);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.menu :deep(.el-menu-item:hover) {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.menu :deep(.el-menu-item.is-active) {
+  background: var(--brand-50);
+  color: var(--brand-700);
+  font-weight: 600;
+}
+
+/* 选中项左侧 3px 指示条：不靠换底色也能一眼定位 */
+.menu :deep(.el-menu-item.is-active)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--brand-500);
+}
+
+.aside-foot {
+  flex: 0 0 auto;
+  padding: var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+
+.collapse-btn {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.collapse-btn:hover {
+  background: var(--surface-2);
+  color: var(--brand-600);
+}
+
+/* ---------------- 页头 ---------------- */
 .header {
-  height: 56px;
+  position: sticky;
+  top: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #fff;
-  border-bottom: 1px solid #e4e7ed;
+  gap: var(--sp-4);
+  padding: 0 var(--sp-6);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.head-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.crumb-link {
+  color: var(--text-3);
+  text-decoration: none;
+}
+
+.crumb-link:hover {
+  color: var(--brand-600);
+}
+
+.crumb-sep {
+  color: var(--border-strong);
+}
+
+.crumb-current {
+  color: var(--text-2);
 }
 
 .page-title {
   font-size: 16px;
   font-weight: 600;
-  color: #303133;
+  line-height: 1.3;
+  color: var(--text-1);
 }
 
 .user-area {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
+}
+
+.user-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 3px 8px 3px 3px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  outline: none;
+  transition: background var(--dur) var(--ease);
+}
+
+.user-chip:hover {
+  background: var(--surface-2);
 }
 
 .header-avatar {
-  background: #ecf5ff;
-  color: #409eff;
+  background: var(--brand-50);
+  color: var(--brand-600);
   font-size: 13px;
-  cursor: pointer;
 }
+
 .user-nick {
-  font-size: 14px;
-  color: #606266;
+  font-size: 13px;
+  color: var(--text-2);
 }
 
+.user-caret {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ---------------- 主区域 ---------------- */
 .main {
-  background: #f5f7fa;
+  padding: var(--sp-5);
+  background: var(--canvas);
 }
 
+/* 限宽并居中：宽屏下内容不再横向铺满整个窗口，表格列不会被拉散，右侧也不会留一长条空白 */
+.main-inner {
+  max-width: var(--layout-content-max);
+  margin: 0 auto;
+}
+
+/* ---------------- 通知面板 ---------------- */
 .bell-badge {
   cursor: pointer;
   line-height: 1;
+  display: flex;
+  align-items: center;
 }
 
 .bell-icon {
-  color: #606266;
+  color: var(--text-2);
+  transition: color var(--dur) var(--ease);
 }
 
 .bell-icon:hover {
-  color: #409eff;
+  color: var(--brand-600);
 }
 
 .notif-panel {
@@ -266,7 +504,11 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 0 4px 8px;
-  border-bottom: 1px solid #f0f2f5;
+  border-bottom: 1px solid var(--border);
+}
+
+.notif-head-title {
+  font-weight: 600;
 }
 
 .notif-list {
@@ -276,16 +518,17 @@ onUnmounted(() => {
 
 .notif-item {
   padding: 10px 6px;
-  border-bottom: 1px solid #f5f7fa;
+  border-bottom: 1px solid var(--border);
   cursor: pointer;
+  transition: background var(--dur) var(--ease);
 }
 
 .notif-item:hover {
-  background: #f5f7fa;
+  background: var(--surface-2);
 }
 
 .notif-item.unread {
-  background: #ecf5ff;
+  background: var(--brand-50);
 }
 
 .notif-title {
@@ -294,26 +537,26 @@ onUnmounted(() => {
   gap: 6px;
   font-size: 13px;
   font-weight: 600;
-  color: #303133;
+  color: var(--text-1);
 }
 
 .notif-content {
-  font-size: 12px;
-  color: #606266;
   margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-2);
 }
 
 .notif-time {
-  font-size: 12px;
-  color: #c0c4cc;
   margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-3);
 }
 
 .dot {
+  flex: 0 0 auto;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #f56c6c;
-  flex-shrink: 0;
+  background: var(--danger);
 }
 </style>

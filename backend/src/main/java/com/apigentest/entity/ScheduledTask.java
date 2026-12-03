@@ -19,6 +19,9 @@ public class ScheduledTask {
 
     private Long projectId;
 
+    /** 1 接口 / 2 UI */
+    private Integer execType;
+
     private String name;
 
     /** 标准 cron（6 段，含秒） */

@@ -22,6 +22,10 @@ public class ReportVO {
     @Data
     public static class FailedTopItem {
         private Long caseId;
+
+        /** UI 执行时的场景ID（接口执行时为空） */
+        private Long scenarioId;
+
         private String caseName;
         private Integer failedCount;
         private String lastError;

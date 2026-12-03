@@ -17,8 +17,11 @@ public class ScheduledTaskDTO {
     @NotBlank(message = "cron 表达式不能为空")
     private String cron;
 
-    @NotNull(message = "执行环境不能为空")
+    /** 接口任务必填；UI 任务可空（UI 场景自带绑定环境） */
     private Long environmentId;
+
+    /** 1 接口 / 2 UI，缺省为 1 */
+    private Integer execType;
 
     @NotNull(message = "执行范围不能为空")
     private ScopeDTO scope;

@@ -19,6 +19,9 @@ public class Execution {
 
     private Long projectId;
 
+    /** 1 接口 / 2 UI */
+    private Integer execType;
+
     /** 1 手动 / 2 定时 / 3 CI */
     private Integer triggerType;
 

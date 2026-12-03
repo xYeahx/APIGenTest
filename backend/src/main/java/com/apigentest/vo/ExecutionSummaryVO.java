@@ -11,6 +11,9 @@ public class ExecutionSummaryVO {
 
     private Long projectId;
 
+    /** 1 接口 / 2 UI */
+    private Integer execType;
+
     private Integer triggerType;
 
     /** 0 执行中 / 1 完成 */

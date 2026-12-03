@@ -4,6 +4,7 @@ import com.apigentest.dto.DebugRunDTO;
 import com.apigentest.dto.RunRequestDTO;
 import com.apigentest.vo.ExecutionDetailVO;
 import com.apigentest.vo.ExecutionSummaryVO;
+import com.apigentest.vo.PreCaseResultVO;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import java.util.function.Consumer;
@@ -19,8 +20,14 @@ public interface ExecutionService {
     /** 单条用例调试重放：同步执行并返回结果（不落执行记录） */
     ExecutionDetailVO debugRun(Long caseId, DebugRunDTO dto);
 
-    /** 执行历史（按项目分页） */
-    Page<ExecutionSummaryVO> list(Long projectId, long page, long size);
+    /**
+     * UI 场景接口前置：同步执行单条接口用例并返回提取到的变量（不落执行记录）。
+     * 调用方已校验项目写权限，内部只做用例与环境归属校验。
+     */
+    PreCaseResultVO runPreCase(Long caseId, Long environmentId);
+
+    /** 执行历史（按项目分页，execType 非空时按执行类型过滤；focusId 非空时直接返回该记录所在的一页） */
+    Page<ExecutionSummaryVO> list(Long projectId, long page, long size, Long focusId, Integer execType);
 
     /** 执行汇总（含进度：passRate / detailCount） */
     ExecutionSummaryVO get(Long id);

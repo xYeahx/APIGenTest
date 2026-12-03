@@ -40,4 +40,11 @@ public class FailureController {
                                             @RequestBody(required = false) ConfirmAnalysisDTO dto) {
         return Result.ok(failureAnalysisService.confirm(id, dto == null ? null : dto.getCategory()));
     }
+
+    /** 归因后重新执行失败用例（测试闭环），返回新一轮 executionId；environmentId 可选，缺省用项目首个环境 */
+    @PostMapping("/{detailId}/rerun")
+    public Result<java.util.Map<String, Long>> rerun(@PathVariable Long detailId,
+                                                     @org.springframework.web.bind.annotation.RequestParam(required = false) Long environmentId) {
+        return Result.ok(java.util.Map.of("executionId", failureAnalysisService.rerun(detailId, environmentId)));
+    }
 }

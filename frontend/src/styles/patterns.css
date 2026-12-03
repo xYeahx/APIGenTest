@@ -1,0 +1,109 @@
+/* ============================================================
+ * 页面结构模式
+ * Tab 容器、选中操作条、工具条元素——列表页共用的骨架，
+ * 放在全局定义一次，避免每个页面各写一套内联样式。
+ * ============================================================ */
+
+/* ---------- Tab 容器：替代「卡片外套卡片 + Tabs」 ---------- */
+.tab-shell {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.tab-shell .el-tabs__header {
+  margin: 0;
+  padding: 0 var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+
+/* 去掉 Element 自带的下划线，避免和上面的 1px 边框重影 */
+.tab-shell .el-tabs__nav-wrap::after {
+  display: none;
+}
+
+.tab-shell .el-tabs__item {
+  height: 46px;
+  line-height: 46px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.tab-shell .el-tabs__item:hover {
+  color: var(--text-1);
+}
+
+.tab-shell .el-tabs__item.is-active {
+  color: var(--brand-600);
+  font-weight: 600;
+}
+
+.tab-shell .el-tabs__active-bar {
+  height: 2px;
+  border-radius: 2px;
+}
+
+.tab-shell .el-tabs__content {
+  padding: var(--sp-4);
+}
+
+/* ---------- Tab 计数徽标 ---------- */
+.tab-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 17px;
+  vertical-align: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-tabs__item.is-active .tab-count {
+  background: var(--brand-50);
+  color: var(--brand-600);
+}
+
+/* ---------- 选中操作条：只在有勾选时出现 ---------- */
+.selection-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding: 8px 12px;
+  border: 1px solid var(--brand-100);
+  border-radius: var(--r-ctl);
+  background: var(--brand-50);
+  font-size: 13px;
+  color: var(--brand-700);
+}
+
+.selection-bar b {
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-bar__hint {
+  font-size: 12px;
+  color: var(--brand-600);
+  opacity: 0.75;
+}
+
+.selection-bar__spacer {
+  flex: 1;
+}
+
+/* ---------- 工具条常用元素 ---------- */
+.toolbar-note {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.toolbar-search {
+  width: 220px;
+}

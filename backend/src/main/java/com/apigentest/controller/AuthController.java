@@ -44,7 +44,8 @@ public class AuthController {
 
     @PostMapping("/logout")
     public Result<Void> logout() {
-        // 无状态 JWT：前端清除本地 token 即可，此处仅作约定占位
+        // 服务端吊销：token_version +1，旧 token 立即失效（不只是前端清本地存储）
+        userService.logout();
         return Result.ok();
     }
 }

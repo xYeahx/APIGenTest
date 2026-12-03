@@ -6,6 +6,7 @@ import com.apigentest.common.UserContext;
 import com.apigentest.dto.RunRequestDTO;
 import com.apigentest.dto.ScopeDTO;
 import com.apigentest.dto.ScheduledTaskDTO;
+import com.apigentest.dto.UiScopeDTO;
 import com.apigentest.entity.Environment;
 import com.apigentest.entity.Execution;
 import com.apigentest.entity.Project;
@@ -20,6 +21,7 @@ import com.apigentest.service.ExecutionService;
 import com.apigentest.service.NotificationService;
 import com.apigentest.service.ProjectService;
 import com.apigentest.service.ScheduledTaskService;
+import com.apigentest.service.UiExecutionService;
 import com.apigentest.service.WebhookService;
 import com.apigentest.vo.ScheduledTaskVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -63,6 +65,7 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
     private final ExecutionMapper executionMapper;
     private final ProjectService projectService;
     private final ExecutionService executionService;
+    private final UiExecutionService uiExecutionService;
     private final NotificationService notificationService;
     private final WebhookService webhookService;
     private final ObjectMapper objectMapper;
@@ -70,8 +73,9 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
     public ScheduledTaskServiceImpl(ScheduledTaskMapper taskMapper, EnvironmentMapper environmentMapper,
                                     ProjectMapper projectMapper, UserMapper userMapper,
                                     ExecutionMapper executionMapper, ProjectService projectService,
-                                    ExecutionService executionService, NotificationService notificationService,
-                                    WebhookService webhookService, ObjectMapper objectMapper) {
+                                    ExecutionService executionService, UiExecutionService uiExecutionService,
+                                    NotificationService notificationService, WebhookService webhookService,
+                                    ObjectMapper objectMapper) {
         this.taskMapper = taskMapper;
         this.environmentMapper = environmentMapper;
         this.projectMapper = projectMapper;
@@ -79,6 +83,7 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
         this.executionMapper = executionMapper;
         this.projectService = projectService;
         this.executionService = executionService;
+        this.uiExecutionService = uiExecutionService;
         this.notificationService = notificationService;
         this.webhookService = webhookService;
         this.objectMapper = objectMapper;
@@ -104,20 +109,21 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
     public ScheduledTaskVO create(Long projectId, ScheduledTaskDTO dto) {
         projectService.requireWrite(projectId);
         String cron = normalizeAndValidateCron(dto.getCron());
-        requireEnv(projectId, dto.getEnvironmentId());
+        Integer execType = normalizeExecType(dto.getExecType());
+        requireEnv(projectId, dto.getEnvironmentId(), execType);
         ScheduledTask task = new ScheduledTask();
         task.setProjectId(projectId);
+        task.setExecType(execType);
         task.setName(dto.getName().trim());
         task.setCron(cron);
         task.setEnvironmentId(dto.getEnvironmentId());
-        task.setCaseFilter(serializeScope(dto.getScope()));
+        task.setCaseFilter(serializeScope(execType, dto.getScope()));
         task.setEnabled(dto.getEnabled() == null ? 1 : (dto.getEnabled() == 1 ? 1 : 0));
         task.setCreatorId(UserContext.getUserId());
         taskMapper.insert(task);
         task = taskMapper.selectById(task.getId());
         nextRunTimes.put(task.getId(), CronExpression.parse(cron).next(LocalDateTime.now()));
-        return toVO(task, Map.of(task.getEnvironmentId(), environmentMapper.selectById(task.getEnvironmentId()).getName()),
-                Map.of(UserContext.getUserId(), UserContext.getUsername()));
+        return toVO(task, envNamesOf(List.of(task)), userNamesOf(List.of(task)));
     }
 
     @Override
@@ -125,18 +131,19 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
     public ScheduledTaskVO update(Long id, ScheduledTaskDTO dto) {
         ScheduledTask task = requireOwnedTask(id);
         String cron = normalizeAndValidateCron(dto.getCron());
-        requireEnv(task.getProjectId(), dto.getEnvironmentId());
+        Integer execType = normalizeExecType(dto.getExecType());
+        requireEnv(task.getProjectId(), dto.getEnvironmentId(), execType);
+        task.setExecType(execType);
         task.setName(dto.getName().trim());
         task.setCron(cron);
         task.setEnvironmentId(dto.getEnvironmentId());
-        task.setCaseFilter(serializeScope(dto.getScope()));
+        task.setCaseFilter(serializeScope(execType, dto.getScope()));
         if (dto.getEnabled() != null) {
             task.setEnabled(dto.getEnabled() == 1 ? 1 : 0);
         }
         taskMapper.updateById(task);
         nextRunTimes.put(id, CronExpression.parse(cron).next(LocalDateTime.now()));
-        return toVO(task, Map.of(task.getEnvironmentId(), environmentMapper.selectById(task.getEnvironmentId()).getName()),
-                Map.of(task.getCreatorId(), userMapper.selectById(task.getCreatorId()).getUsername()));
+        return toVO(task, envNamesOf(List.of(task)), userNamesOf(List.of(task)));
     }
 
     @Override
@@ -220,14 +227,18 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
 
     private Long trigger(ScheduledTask task) {
         ScopeDTO scope = parseScope(task.getCaseFilter());
-        RunRequestDTO dto = new RunRequestDTO();
-        dto.setProjectId(task.getProjectId());
-        dto.setEnvironmentId(task.getEnvironmentId());
-        dto.setScope(scope);
         // 先记录触发时间，避免失败后反复重试
         task.setLastRunAt(LocalDateTime.now());
         taskMapper.updateById(task);
         try {
+            if (isUiTask(task)) {
+                return uiExecutionService.runBySystem(task.getProjectId(), task.getCreatorId(),
+                        UiScopeDTO.from(scope), 2, executionId -> notifyFinished(task, executionId));
+            }
+            RunRequestDTO dto = new RunRequestDTO();
+            dto.setProjectId(task.getProjectId());
+            dto.setEnvironmentId(task.getEnvironmentId());
+            dto.setScope(scope);
             return executionService.runBySystem(dto, 2, task.getCreatorId(),
                     executionId -> notifyFinished(task, executionId));
         } catch (Exception e) {
@@ -255,7 +266,9 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
             int failed = e.getFailed() == null ? 0 : e.getFailed();
             double rate = total == 0 ? 0.0 : Math.round(passed * 1000.0 / total) / 10.0;
             String title = "定时任务执行完成：" + task.getName();
-            String content = String.format("共 %d 条用例，通过 %d，失败 %d，通过率 %.1f%%", total, passed, failed, rate);
+            String unit = isUiTask(task) ? "个 UI 场景" : "条用例";
+            String content = String.format("共 %d %s，通过 %d，失败 %d，通过率 %.1f%%",
+                    total, unit, passed, failed, rate);
             notificationService.notify(userId, "execution", title, content, executionId);
         } catch (Exception ex) {
             log.error("定时任务通知发送失败 taskId={}", task.getId(), ex);
@@ -271,12 +284,30 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
         return task;
     }
 
-    private Environment requireEnv(Long projectId, Long envId) {
+    /** 接口任务必须绑定执行环境；UI 任务可省略（UI 场景自带绑定环境） */
+    private void requireEnv(Long projectId, Long envId, Integer execType) {
+        if (envId == null) {
+            if (isUiTask(execType)) {
+                return;
+            }
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "接口任务的执行环境不能为空");
+        }
         Environment env = environmentMapper.selectById(envId);
         if (env == null || !env.getProjectId().equals(projectId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "执行环境不存在或不属于该项目");
         }
-        return env;
+    }
+
+    private boolean isUiTask(ScheduledTask task) {
+        return isUiTask(task.getExecType());
+    }
+
+    private boolean isUiTask(Integer execType) {
+        return execType != null && execType == 2;
+    }
+
+    private Integer normalizeExecType(Integer execType) {
+        return execType != null && execType == 2 ? 2 : 1;
     }
 
     private String normalizeAndValidateCron(String cron) {
@@ -296,7 +327,7 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
         return t;
     }
 
-    private String serializeScope(ScopeDTO scope) {
+    private String serializeScope(Integer execType, ScopeDTO scope) {
         if (scope == null || scope.getType() == null || scope.getType().isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "执行范围不能为空");
         }
@@ -304,7 +335,18 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
         if ("all".equals(type)) {
             return "{\"type\":\"all\"}";
         }
-        if ("caseIds".equals(type)) {
+        if (isUiTask(execType) && "scenarioIds".equals(type)) {
+            if (scope.getScenarioIds() == null || scope.getScenarioIds().isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "请选择要执行的 UI 场景");
+            }
+            try {
+                return objectMapper.writeValueAsString(
+                        Map.of("type", "scenarioIds", "scenarioIds", scope.getScenarioIds()));
+            } catch (JsonProcessingException e) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID, "执行范围序列化失败");
+            }
+        }
+        if (!isUiTask(execType) && "caseIds".equals(type)) {
             if (scope.getCaseIds() == null || scope.getCaseIds().isEmpty()) {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "请选择要执行的用例");
             }
@@ -314,7 +356,8 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
                 throw new BusinessException(ErrorCode.PARAM_INVALID, "执行范围序列化失败");
             }
         }
-        throw new BusinessException(ErrorCode.PARAM_INVALID, "不支持的执行范围类型：" + type);
+        throw new BusinessException(ErrorCode.PARAM_INVALID,
+                isUiTask(execType) ? "UI 任务的执行范围仅支持 all / scenarioIds" : "不支持的执行范围类型：" + type);
     }
 
     private ScopeDTO parseScope(String filter) {
@@ -331,6 +374,11 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
                 node.get("caseIds").forEach(n -> ids.add(n.asLong()));
                 scope.setCaseIds(ids);
             }
+            if (node.has("scenarioIds") && node.get("scenarioIds").isArray()) {
+                List<Long> ids = new ArrayList<>();
+                node.get("scenarioIds").forEach(n -> ids.add(n.asLong()));
+                scope.setScenarioIds(ids);
+            }
             return scope;
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "任务执行范围解析失败");
@@ -338,7 +386,8 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
     }
 
     private Map<Long, String> envNamesOf(List<ScheduledTask> tasks) {
-        List<Long> ids = tasks.stream().map(ScheduledTask::getEnvironmentId).distinct().toList();
+        List<Long> ids = tasks.stream().map(ScheduledTask::getEnvironmentId)
+                .filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) {
             return Map.of();
         }
@@ -360,13 +409,14 @@ public class ScheduledTaskServiceImpl implements ScheduledTaskService {
         ScheduledTaskVO vo = new ScheduledTaskVO();
         vo.setId(t.getId());
         vo.setProjectId(t.getProjectId());
+        vo.setExecType(t.getExecType());
         vo.setName(t.getName());
         vo.setCron(t.getCron());
         vo.setEnvironmentId(t.getEnvironmentId());
-        vo.setEnvName(envNames.get(t.getEnvironmentId()));
+        vo.setEnvName(t.getEnvironmentId() == null ? null : envNames.get(t.getEnvironmentId()));
         vo.setScope(t.getCaseFilter());
         vo.setEnabled(t.getEnabled());
-        vo.setCreatorName(userNames.get(t.getCreatorId()));
+        vo.setCreatorName(t.getCreatorId() == null ? null : userNames.get(t.getCreatorId()));
         vo.setLastRunAt(t.getLastRunAt());
         vo.setNextRunAt(nextRunAt(t));
         vo.setCreatedAt(t.getCreatedAt());

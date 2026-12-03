@@ -4,8 +4,47 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
 body {
   font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
-  background: #f5f7fa;
-  color: #303133;
+  font-family: var(--font-sans);
+  background: var(--canvas);
+  color: var(--text-1);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 页面之间保持统一节奏的纵向间距工具类 */
+.stack-4 > * + * {
+  margin-top: var(--sp-4);
+}
+
+/* 数字等宽：表格、统计值不跳列宽 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 代码 / 路径统一使用等宽字体 */
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* 错误文案：只染文字，不加底色，避免长错误信息变成一块红色色块 */
+.error-text {
+  color: var(--danger-text);
+}
+
+/* 缺失值占位：保持表格里「没有数据」和「有数据」的视觉重量差 */
+.muted {
+  color: var(--text-3);
+}
+
+/* 工具条与下方内容（表格 / 骨架屏 / 空状态）之间的统一间距：
+   三者在加载过程中会互相替换，用同一个类才不会切换时跳一下 */
+.block-gap {
+  margin-top: var(--sp-3);
 }

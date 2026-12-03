@@ -13,6 +13,9 @@ public interface UserService {
 
     LoginVO login(LoginDTO dto);
 
+    /** 退出登录：令牌版本 +1，服务端吊销该用户已签发的所有 JWT */
+    void logout();
+
     UserVO getCurrentUser();
 
     /** 更新个人资料（昵称/邮箱/联系方式） */

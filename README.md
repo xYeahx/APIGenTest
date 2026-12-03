@@ -9,6 +9,7 @@
 - **AI 用例生成**：导入 OpenAPI / Postman 集合后，调用大模型（OpenAI 兼容模式）自动生成测试用例，输出校验、失败重试、人工确认入库
 - **用例管理**：手动/生成用例，支持正常流程、边界值、异常参数等场景类型；断言（状态码、JSONPath 字段）、变量提取、前置依赖用例
 - **执行引擎**：范围解析 → 依赖排序 → 变量替换 → HTTP 执行 → 断言 → 提取变量 → 失败重试；异步线程池执行、逐条落库、级联清理
+- **Web UI 自动化**：元素库（CSS / XPath / 文本三种定位）+ 场景编排（打开页面 / 输入 / 点击 / 等待 + 六类断言）+ Selenium 执行引擎；失败逐步终止、失败截图留档、步骤时间线定位问题，与接口用例、定时任务、CI 触发打通
 - **环境管理**：多环境 baseUrl 与变量配置，测试/生产环境数据隔离
 - **Mock 服务**：基于接口 schema 自动 Mock，支持 `mock_error` / `mock_data` 注入故障场景
 - **测试报告**：单次执行报告（汇总、失败 TOP、错误聚合）、项目执行趋势（通过率 / 耗时）、Dashboard 总览
@@ -19,16 +20,17 @@
 - **团队协作**：项目成员三级角色（owner / member / readonly），细粒度权限控制
 - **质量统计**：AI 生成质量、归因准确率、执行趋势等指标统计
 - **审计日志**：管理端操作留痕
-- **安全**：JWT 鉴权、BCrypt 密码、敏感配置（LLM Key 等）AES-GCM 加密存储、OpenAPI 导入 SSRF 防护
+- **安全**：JWT 鉴权（携带令牌版本 `ver`，退出登录 / 管理员重置密码即时吊销全部旧 token）、BCrypt 密码、敏感配置（LLM Key 等）AES-GCM 加密存储、OpenAPI 导入 SSRF 防护
+- **登录验证码**：Java2D 生成 4 位图形验证码，答案存 Redis（默认 3 分钟 TTL、一次性消费）；前端每次登录都校验，接口侧连续失败 3 次后强制要求，兼顾防暴力破解与 CI/回归脚本可用性
 
 ## 技术栈
 
 | 层 | 技术 |
 | --- | --- |
 | 前端 | Vue3 + Vite + Element Plus + ECharts + Pinia + Vue Router |
-| 后端 | Spring Boot 3.3（JDK 17）+ MyBatis-Plus + MySQL 8 + Redis（预留） |
+| 后端 | Spring Boot 3.3（JDK 17）+ MyBatis-Plus + MySQL 8 + Redis（登录验证码/失败计数） |
 | AI | 大模型 OpenAI 兼容模式（默认 DashScope 通义千问 `qwen-plus`，可在系统设置修改） |
-| 测试 | PowerShell 回归脚本 + Node.js Mock 服务（mock-target / mock-llm / webhook-listener） |
+| 测试 | PowerShell 回归脚本 + Node.js Mock 服务（mock-target / mock-web / mock-llm / webhook-listener）；UI 自动化执行引擎用 Selenium 4 |
 
 ## 目录结构
 
@@ -36,7 +38,7 @@
 | --- | --- |
 | `backend` | Spring Boot 后端（端口 8081） |
 | `frontend` | Vue3 前端（端口 5173，开发代理 /api → 8081） |
-| `database` | 建表脚本与初始化数据（01~07） |
+| `database` | 建表脚本与初始化数据（01~09，含 UI 自动化增量脚本） |
 | `scripts` | 开发辅助与自动化回归脚本 |
 | `docs` | 项目文档与示例文件（OpenAPI / Postman 样例） |
 
@@ -90,6 +92,7 @@
 | `regression-p0.ps1` | P0 核心功能冒烟（导入、Mock、Webhook、覆盖率等） | 后端 8081 运行中 |
 | `regression-member.ps1` | 团队协作/权限回归（owner/member/readonly/越权/通知） | 后端 8081 运行中 |
 | `regression-p2.ps1` | P2 功能回归（生成质量/归因统计等增量功能） | 后端 8081 运行中 |
+| `regression-ui.ps1` | Web UI 自动化模块回归（元素库/场景编排/执行引擎/步骤明细/截图/权限，A-1~A-12 共 16 项），结果写入仓库外 `files/测试/ui-regression-result.json` | 后端 8081、mock-web 9092 运行中 |
 | `regression-full.ps1` | 全量功能回归（26 组场景），结果写入仓库外 `files/测试/full-regression-result.json` | 后端 8081、mock-target 9090、MySQL 运行中 |
 
 ```powershell
@@ -105,6 +108,7 @@ powershell -File .\scripts\regression-full.ps1
 | 脚本 | 说明 |
 | --- | --- |
 | `scripts/mock-target.js` | 本地 Mock 被测系统（默认 9090：login/users/orders/boom/unauth） |
+| `scripts/mock-web.js` | 本地 Mock 被测站点（默认 9092：登录/列表/详情页 + token 接口），配合 Selenium 执行器做 UI 自动化验证 |
 | `scripts/mock-llm.js` | 本地 Mock LLM 服务（默认 9999：valid/invalid/retry 三种模式） |
 | `scripts/fixtures/webhook-listener.js` | 本地 Webhook 接收器，用于验证 Webhook 推送 |
 

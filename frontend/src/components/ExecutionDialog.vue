@@ -21,9 +21,14 @@ const executionId = ref(null)
 const resultKey = ref(0)
 
 async function loadEnvs() {
-  envs.value = await listEnvironments(props.projectId)
-  if (envs.value.length === 1) {
-    envId.value = envs.value[0].id
+  // 拉不到就保持为空，用户点「开始执行」时会得到「请先选择执行环境」的提示
+  try {
+    envs.value = await listEnvironments(props.projectId)
+    if (envs.value.length === 1) {
+      envId.value = envs.value[0].id
+    }
+  } catch (e) {
+    envs.value = []
   }
 }
 onMounted(loadEnvs)
@@ -71,7 +76,7 @@ const scopeDesc = {
   <el-dialog
     v-model="visible"
     title="执行测试"
-    width="860px"
+    width="min(1040px, 94vw)"
     top="4vh"
     :close-on-click-modal="false"
     destroy-on-close

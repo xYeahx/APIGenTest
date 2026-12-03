@@ -44,8 +44,10 @@ public class ExecutionController {
     @GetMapping("/executions")
     public Result<Page<ExecutionSummaryVO>> list(@RequestParam Long projectId,
                                                  @RequestParam(defaultValue = "1") long page,
-                                                 @RequestParam(defaultValue = "10") long size) {
-        return Result.ok(executionService.list(projectId, page, size));
+                                                 @RequestParam(defaultValue = "10") long size,
+                                                 @RequestParam(required = false) Long focusId,
+                                                 @RequestParam(required = false) Integer execType) {
+        return Result.ok(executionService.list(projectId, page, size, focusId, execType));
     }
 
     /** 执行汇总（总数/通过/失败/通过率/耗时/状态/进度） */

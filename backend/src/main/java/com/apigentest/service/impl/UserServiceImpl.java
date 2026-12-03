@@ -5,6 +5,7 @@ import com.apigentest.common.ErrorCode;
 import com.apigentest.common.Roles;
 import com.apigentest.common.JwtUtil;
 import com.apigentest.common.UserContext;
+import com.apigentest.config.CaptchaProperties;
 import com.apigentest.dto.LoginDTO;
 import com.apigentest.dto.ProfileDTO;
 import com.apigentest.dto.RegisterDTO;
@@ -12,13 +13,17 @@ import com.apigentest.entity.SysConfig;
 import com.apigentest.entity.User;
 import com.apigentest.mapper.SysConfigMapper;
 import com.apigentest.mapper.UserMapper;
+import com.apigentest.service.CaptchaService;
+import com.apigentest.service.LoginAttemptService;
 import com.apigentest.service.UserService;
 import com.apigentest.vo.LoginVO;
 import com.apigentest.vo.UserVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -42,16 +47,24 @@ public class UserServiceImpl implements UserService {
     private final SysConfigMapper sysConfigMapper;
     private final BCryptPasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final CaptchaService captchaService;
+    private final LoginAttemptService loginAttemptService;
+    private final CaptchaProperties captchaProperties;
 
     @Value("${app.upload-dir:./uploads}")
     private String uploadDir;
 
     public UserServiceImpl(UserMapper userMapper, SysConfigMapper sysConfigMapper,
-                            BCryptPasswordEncoder passwordEncoder, JwtUtil jwtUtil) {
+                            BCryptPasswordEncoder passwordEncoder, JwtUtil jwtUtil,
+                            CaptchaService captchaService, LoginAttemptService loginAttemptService,
+                            CaptchaProperties captchaProperties) {
         this.userMapper = userMapper;
         this.sysConfigMapper = sysConfigMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
+        this.captchaService = captchaService;
+        this.loginAttemptService = loginAttemptService;
+        this.captchaProperties = captchaProperties;
     }
 
     @Override
@@ -103,18 +116,53 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public LoginVO login(LoginDTO dto) {
+        verifyCaptchaIfNeeded(dto);
         User user = userMapper.selectOne(
                 new LambdaQueryWrapper<User>().eq(User::getUsername, dto.getUsername()));
         if (user == null || !passwordEncoder.matches(dto.getPassword(), user.getPassword())) {
+            loginAttemptService.recordFailure(dto.getUsername());
             throw new BusinessException(ErrorCode.INVALID_CREDENTIALS, "用户名或密码错误");
         }
         if (user.getStatus() != null && user.getStatus() == 0) {
             throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "账号已被禁用，请联系管理员");
         }
+        loginAttemptService.clear(user.getUsername());
         LoginVO vo = new LoginVO();
-        vo.setToken(jwtUtil.generateToken(user.getId(), user.getUsername()));
+        int tokenVersion = user.getTokenVersion() == null ? 1 : user.getTokenVersion();
+        vo.setToken(jwtUtil.generateToken(user.getId(), user.getUsername(), tokenVersion));
         vo.setUser(toVO(user));
         return vo;
+    }
+
+    @Override
+    public void logout() {
+        Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "未登录");
+        }
+        // 原子自增，避免并发下丢失更新
+        userMapper.update(null, new LambdaUpdateWrapper<User>()
+                .setSql("token_version = token_version + 1")
+                .eq(User::getId, userId));
+    }
+
+    /**
+     * 登录验证码校验：前端每次登录都会携带验证码并在此校验；
+     * 未携带时，仅当开启 require-always 或该用户名连续失败达到阈值才拒绝，
+     * 这样直接调用登录接口的 CI / 回归脚本仍可正常工作。
+     */
+    private void verifyCaptchaIfNeeded(LoginDTO dto) {
+        boolean submitted = StringUtils.hasText(dto.getCaptchaId()) || StringUtils.hasText(dto.getCaptchaCode());
+        if (submitted) {
+            if (!captchaService.verifyAndConsume(dto.getCaptchaId(), dto.getCaptchaCode())) {
+                throw new BusinessException(ErrorCode.CAPTCHA_INVALID, "验证码错误或已过期，请刷新后重试");
+            }
+            return;
+        }
+        if (captchaProperties.isRequireAlways()
+                || loginAttemptService.getFailures(dto.getUsername()) >= captchaProperties.getFailThreshold()) {
+            throw new BusinessException(ErrorCode.CAPTCHA_REQUIRED, "登录失败次数过多，请输入验证码");
+        }
     }
 
     @Override

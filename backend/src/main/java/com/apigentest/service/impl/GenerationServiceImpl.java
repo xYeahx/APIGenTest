@@ -174,7 +174,8 @@ public class GenerationServiceImpl implements GenerationService {
         if (api.getSpec() == null || api.getSpec().isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "接口缺少 OpenAPI 定义，请重新导入文档");
         }
-        String userContent = promptBuilder.buildUserContent(api.getId(), api.getSummary(), businessDesc, api.getSpec());
+        String userContent = promptBuilder.buildUserContent(api.getId(), api.getPath(), api.getSummary(), businessDesc,
+                api.getSpec());
         Exception last = null;
         for (int attempt = 0; attempt <= maxRetry; attempt++) {
             try {

@@ -16,6 +16,10 @@ import com.apigentest.entity.Project;
 import com.apigentest.entity.ProjectMember;
 import com.apigentest.entity.ScheduledTask;
 import com.apigentest.entity.TestCase;
+import com.apigentest.entity.UiElement;
+import com.apigentest.entity.UiScenario;
+import com.apigentest.entity.UiStep;
+import com.apigentest.entity.UiStepResult;
 import com.apigentest.entity.User;
 import com.apigentest.mapper.ApiInfoMapper;
 import com.apigentest.mapper.EnvironmentMapper;
@@ -29,6 +33,10 @@ import com.apigentest.mapper.ProjectMemberMapper;
 import com.apigentest.mapper.ScheduledTaskMapper;
 import com.apigentest.mapper.TestCaseMapper;
 import com.apigentest.mapper.UserMapper;
+import com.apigentest.mapper.UiElementMapper;
+import com.apigentest.mapper.UiScenarioMapper;
+import com.apigentest.mapper.UiStepMapper;
+import com.apigentest.mapper.UiStepResultMapper;
 import com.apigentest.service.ProjectService;
 import com.apigentest.vo.MemberVO;
 import com.apigentest.vo.ProjectVO;
@@ -58,13 +66,19 @@ public class ProjectServiceImpl implements ProjectService {
     private final ScheduledTaskMapper scheduledTaskMapper;
     private final NotificationMapper notificationMapper;
     private final GenerationRecordMapper generationRecordMapper;
+    private final UiElementMapper uiElementMapper;
+    private final UiScenarioMapper uiScenarioMapper;
+    private final UiStepMapper uiStepMapper;
+    private final UiStepResultMapper uiStepResultMapper;
 
     public ProjectServiceImpl(ProjectMapper projectMapper, ProjectMemberMapper memberMapper, UserMapper userMapper,
                               ApiInfoMapper apiInfoMapper, EnvironmentMapper environmentMapper,
                               TestCaseMapper testCaseMapper, ExecutionMapper executionMapper,
                               ExecutionDetailMapper executionDetailMapper, FailureAnalysisMapper failureAnalysisMapper,
                               ScheduledTaskMapper scheduledTaskMapper, NotificationMapper notificationMapper,
-                              GenerationRecordMapper generationRecordMapper) {
+                              GenerationRecordMapper generationRecordMapper, UiElementMapper uiElementMapper,
+                              UiScenarioMapper uiScenarioMapper, UiStepMapper uiStepMapper,
+                              UiStepResultMapper uiStepResultMapper) {
         this.projectMapper = projectMapper;
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
@@ -77,6 +91,10 @@ public class ProjectServiceImpl implements ProjectService {
         this.scheduledTaskMapper = scheduledTaskMapper;
         this.notificationMapper = notificationMapper;
         this.generationRecordMapper = generationRecordMapper;
+        this.uiElementMapper = uiElementMapper;
+        this.uiScenarioMapper = uiScenarioMapper;
+        this.uiStepMapper = uiStepMapper;
+        this.uiStepResultMapper = uiStepResultMapper;
     }
 
     @Override
@@ -117,10 +135,13 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteProject(Long id) {
         getOwnedProject(id);
-        // 级联删除：执行明细 -> 执行记录 -> 用例 -> 接口 -> 环境 -> 成员 -> 项目
+        // 级联删除：UI 步骤结果 -> 执行明细 -> 执行记录 -> 用例 -> 接口 -> UI 场景/元素 -> 环境 -> 成员 -> 项目
         //（failure_analysis 通过 execution_detail 外键级联删除）
         List<Long> executionIds = executionIdsOf(id);
         if (!executionIds.isEmpty()) {
+            // UI 步骤结果先删：它同时引用执行记录与执行明细（外键为 NO ACTION）
+            uiStepResultMapper.delete(new LambdaQueryWrapper<UiStepResult>()
+                    .in(UiStepResult::getExecutionId, executionIds));
             List<Long> detailIds = executionDetailMapper.selectList(
                             new LambdaQueryWrapper<ExecutionDetail>()
                                     .in(ExecutionDetail::getExecutionId, executionIds))
@@ -145,6 +166,14 @@ public class ProjectServiceImpl implements ProjectService {
         testCaseMapper.delete(new LambdaQueryWrapper<TestCase>().eq(TestCase::getProjectId, id));
         generationRecordMapper.delete(new LambdaQueryWrapper<GenerationRecord>().eq(GenerationRecord::getProjectId, id));
         apiInfoMapper.delete(new LambdaQueryWrapper<ApiInfo>().eq(ApiInfo::getProjectId, id));
+        List<Long> scenarioIds = uiScenarioMapper.selectList(
+                        new LambdaQueryWrapper<UiScenario>().eq(UiScenario::getProjectId, id))
+                .stream().map(UiScenario::getId).toList();
+        if (!scenarioIds.isEmpty()) {
+            uiStepMapper.delete(new LambdaQueryWrapper<UiStep>().in(UiStep::getScenarioId, scenarioIds));
+        }
+        uiScenarioMapper.delete(new LambdaQueryWrapper<UiScenario>().eq(UiScenario::getProjectId, id));
+        uiElementMapper.delete(new LambdaQueryWrapper<UiElement>().eq(UiElement::getProjectId, id));
         environmentMapper.delete(new LambdaQueryWrapper<Environment>().eq(Environment::getProjectId, id));
         memberMapper.delete(new LambdaQueryWrapper<ProjectMember>().eq(ProjectMember::getProjectId, id));
         projectMapper.deleteById(id);

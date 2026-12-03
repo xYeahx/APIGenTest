@@ -45,6 +45,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             if (user.getStatus() != null && user.getStatus() == 0) {
                 throw new BusinessException(ErrorCode.ACCOUNT_DISABLED, "账号已被禁用");
             }
+            Integer tokenVersion = claims.get("ver", Integer.class);
+            int currentVersion = user.getTokenVersion() == null ? 1 : user.getTokenVersion();
+            if (tokenVersion == null || tokenVersion != currentVersion) {
+                throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录状态已失效，请重新登录");
+            }
             UserContext.set(user.getId(), user.getUsername(), user.getRole());
             return true;
         } catch (BusinessException e) {

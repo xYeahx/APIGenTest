@@ -24,12 +24,14 @@ public class JwtUtil {
         this.key = Keys.hmacShaKeyFor(jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8));
     }
 
-    public String generateToken(Long userId, String username) {
+    public String generateToken(Long userId, String username, int tokenVersion) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + jwtProperties.getExpireHours() * 3600_000L);
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
+                // 令牌版本：与 user.token_version 比对，用于退出登录 / 重置密码后即时吊销
+                .claim("ver", tokenVersion)
                 .issuedAt(now)
                 .expiration(expiry)
                 .signWith(key)

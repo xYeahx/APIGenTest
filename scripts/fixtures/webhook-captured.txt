@@ -1,0 +1,2 @@
+{"event":"test","message":"APIGenTest Webhook 配置测试","timestamp":"2026-09-23T17:39:55.958422900"}
+{"passRate":100.0,"startedAt":[2026,9,23,17,39,57],"failed":0,"finishedAt":[2026,9,23,17,39,57],"executionId":144,"triggerType":1,"passed":5,"event":"execution_finished","projectId":123,"durationMs":168,"totalCases":5,"status":1,"timestamp":"2026-09-23T17:39:57.221875400"}

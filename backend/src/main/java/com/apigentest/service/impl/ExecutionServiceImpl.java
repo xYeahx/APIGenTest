@@ -3,6 +3,7 @@ package com.apigentest.service.impl;
 import com.apigentest.common.BusinessException;
 import com.apigentest.common.ErrorCode;
 import com.apigentest.common.UserContext;
+import com.apigentest.common.VariableResolver;
 import com.apigentest.dto.DebugRunDTO;
 import com.apigentest.dto.RunRequestDTO;
 import com.apigentest.dto.ScopeDTO;
@@ -21,14 +22,10 @@ import com.apigentest.service.ProjectService;
 import com.apigentest.service.llm.LlmConfigService;
 import com.apigentest.vo.ExecutionDetailVO;
 import com.apigentest.vo.ExecutionSummaryVO;
+import com.apigentest.vo.PreCaseResultVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.databind.node.TextNode;
-import com.jayway.jsonpath.JsonPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -52,8 +49,6 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -64,7 +59,6 @@ import java.util.stream.Collectors;
 public class ExecutionServiceImpl implements ExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(ExecutionServiceImpl.class);
-    private static final Pattern VAR_PATTERN = Pattern.compile("\\{\\{([^{}]+)}}");
     private static final int MAX_TEXT_LEN = 512 * 1024;
 
     private final ExecutionMapper executionMapper;
@@ -75,14 +69,14 @@ public class ExecutionServiceImpl implements ExecutionService {
     private final LlmConfigService llmConfigService;
     private final NotificationService notificationService;
     private final WebhookService webhookService;
-    private final ObjectMapper objectMapper;
+    private final VariableResolver variableResolver;
     private final Executor executionExecutor;
 
     public ExecutionServiceImpl(ExecutionMapper executionMapper, ExecutionDetailMapper detailMapper,
                                 TestCaseMapper testCaseMapper, EnvironmentMapper environmentMapper,
                                 ProjectService projectService, LlmConfigService llmConfigService,
                                 NotificationService notificationService, WebhookService webhookService,
-                                ObjectMapper objectMapper,
+                                VariableResolver variableResolver,
                                 @Qualifier("executionExecutor") Executor executionExecutor) {
         this.executionMapper = executionMapper;
         this.detailMapper = detailMapper;
@@ -92,7 +86,7 @@ public class ExecutionServiceImpl implements ExecutionService {
         this.llmConfigService = llmConfigService;
         this.notificationService = notificationService;
         this.webhookService = webhookService;
-        this.objectMapper = objectMapper;
+        this.variableResolver = variableResolver;
         this.executionExecutor = executionExecutor;
     }
 
@@ -140,7 +134,7 @@ public class ExecutionServiceImpl implements ExecutionService {
 
     private void execute(Long executionId, List<TestCase> cases, Environment env, Consumer<Long> onFinished) {
         Map<String, String> envVars = new HashMap<>();
-        parseEnvVars(env.getVariables(), envVars);
+        variableResolver.parseEnvVars(env.getVariables(), envVars);
         Map<String, String> vars = new HashMap<>();
         if (env.getBaseUrl() != null && !env.getBaseUrl().isBlank()) {
             vars.put("baseUrl", env.getBaseUrl());
@@ -295,6 +289,31 @@ public class ExecutionServiceImpl implements ExecutionService {
     }
 
     /**
+     * UI 场景接口前置：同步执行单条接口用例并返回提取到的变量（不落库）。
+     * 调用方（UI 执行链路）已完成项目写权限校验，这里只校验用例存在性与环境归属。
+     */
+    @Override
+    public PreCaseResultVO runPreCase(Long caseId, Long environmentId) {
+        TestCase tc = testCaseMapper.selectById(caseId);
+        if (tc == null) {
+            return PreCaseResultVO.failed("前置接口用例不存在（caseId=" + caseId + "）");
+        }
+        Environment env = environmentMapper.selectById(environmentId);
+        if (env == null || !env.getProjectId().equals(tc.getProjectId())) {
+            return PreCaseResultVO.failed("前置接口用例「" + tc.getName() + "」与环境不匹配");
+        }
+        Map<String, String> envVars = new HashMap<>();
+        variableResolver.parseEnvVars(env.getVariables(), envVars);
+        Map<String, String> vars = new HashMap<>();
+        if (env.getBaseUrl() != null && !env.getBaseUrl().isBlank()) {
+            vars.put("baseUrl", env.getBaseUrl());
+        }
+        CaseRunResult result = runWithRetry(tc, env, envVars, vars,
+                buildRestClient(llmConfigService.getDefaultTimeoutMs()));
+        return new PreCaseResultVO(result.status, result.errorMessage, vars);
+    }
+
+    /**
      * 单条用例调试重放：同步执行、不落库，返回与执行明细一致的结果结构
      * 支持覆盖请求头/查询参数/请求体/断言后再跑
      */
@@ -312,7 +331,7 @@ public class ExecutionServiceImpl implements ExecutionService {
         TestCase effective = cloneForDebug(tc, dto);
 
         Map<String, String> envVars = new HashMap<>();
-        parseEnvVars(env.getVariables(), envVars);
+        variableResolver.parseEnvVars(env.getVariables(), envVars);
         Map<String, String> vars = new HashMap<>();
         if (env.getBaseUrl() != null && !env.getBaseUrl().isBlank()) {
             vars.put("baseUrl", env.getBaseUrl());
@@ -391,7 +410,7 @@ public class ExecutionServiceImpl implements ExecutionService {
             }
             List<String> assertErrors = checkAssertions(tc.getAsserts(), r.statusCode, r.responseBody);
             if (assertErrors.isEmpty()) {
-                extractVars(tc.getExtractVars(), r.headers, r.responseBody, vars);
+                variableResolver.extractVars(tc.getExtractVars(), r.headers, r.responseBody, vars);
                 finalStatus = 1;
                 finalError = null;
                 break;
@@ -406,7 +425,7 @@ public class ExecutionServiceImpl implements ExecutionService {
     /** 单次尝试：变量替换 -> 拼装请求 -> 发送 -> 返回状态码与响应体 */
     private AttemptResult attemptOnce(TestCase tc, Environment env, Map<String, String> envVars,
                                       Map<String, String> vars, RestClient restClient) {
-        String urlTemplate = substitute(tc.getUrlTemplate(), envVars, vars);
+        String urlTemplate = variableResolver.substitute(tc.getUrlTemplate(), envVars, vars);
         String fullUrl = urlTemplate;
         if (!fullUrl.startsWith("http://") && !fullUrl.startsWith("https://")) {
             String base = env.getBaseUrl();
@@ -415,14 +434,14 @@ public class ExecutionServiceImpl implements ExecutionService {
             }
             fullUrl = base + (urlTemplate.startsWith("/") ? urlTemplate : "/" + urlTemplate);
         }
-        Map<String, String> headers = parseStringMap(tc.getHeaders(), envVars, vars);
-        String body = substituteJsonString(tc.getBody(), envVars, vars);
+        Map<String, String> headers = variableResolver.parseStringMap(tc.getHeaders(), envVars, vars);
+        String body = variableResolver.substituteJsonString(tc.getBody(), envVars, vars);
 
         UriComponentsBuilder ub = UriComponentsBuilder.fromUriString(fullUrl);
-        JsonNode qp = parseJson(tc.getQueryParams());
+        JsonNode qp = variableResolver.parseJson(tc.getQueryParams());
         if (qp != null && qp.isObject()) {
             qp.fields().forEachRemaining(e ->
-                    ub.queryParam(e.getKey(), substitute(e.getValue().asText(), envVars, vars)));
+                    ub.queryParam(e.getKey(), variableResolver.substitute(e.getValue().asText(), envVars, vars)));
         }
         URI uri = ub.build().encode().toUri();
 
@@ -454,7 +473,7 @@ public class ExecutionServiceImpl implements ExecutionService {
 
     private List<String> checkAssertions(String assertsJson, int statusCode, String responseBody) {
         List<String> errors = new ArrayList<>();
-        JsonNode asserts = parseJson(assertsJson);
+        JsonNode asserts = variableResolver.parseJson(assertsJson);
         if (asserts == null || !asserts.isArray()) {
             return errors;
         }
@@ -469,7 +488,7 @@ public class ExecutionServiceImpl implements ExecutionService {
                 String path = node.path("path").asText();
                 String condition = node.path("condition").asText("notEmpty");
                 String expectStr = node.hasNonNull("expect") ? node.get("expect").asText() : null;
-                String actual = readJsonPath(responseBody, path);
+                String actual = variableResolver.readJsonPath(responseBody, path);
                 switch (condition) {
                     case "notEmpty":
                         if (actual == null || actual.isBlank()) {
@@ -496,34 +515,6 @@ public class ExecutionServiceImpl implements ExecutionService {
         return errors;
     }
 
-    private void extractVars(String extractVarsJson, Map<String, String> headers,
-                             String responseBody, Map<String, String> vars) {
-        JsonNode arr = parseJson(extractVarsJson);
-        if (arr == null || !arr.isArray()) {
-            return;
-        }
-        for (JsonNode node : arr) {
-            String from = node.path("from").asText("response");
-            String expr = node.path("expr").asText();
-            String varName = node.path("varName").asText();
-            if (varName.isBlank() || expr.isBlank()) {
-                continue;
-            }
-            try {
-                String value;
-                if ("header".equals(from)) {
-                    value = headers.get(expr);
-                } else {
-                    value = readJsonPath(responseBody, expr);
-                }
-                if (value != null) {
-                    vars.put(varName, value);
-                }
-            } catch (Exception e) {
-                log.debug("提取变量失败 case 忽略 varName={}", varName);
-            }
-        }
-    }
 
     /** 超长文本截断，防止超大响应超出数据库字段上限 */
     private String truncateText(String text) {
@@ -533,98 +524,6 @@ public class ExecutionServiceImpl implements ExecutionService {
         return text.substring(0, MAX_TEXT_LEN) + "\n...[响应/请求过长，已截断]";
     }
 
-    private String readJsonPath(String body, String path) {
-        if (body == null || body.isBlank() || path == null || path.isBlank()) {
-            return null;
-        }
-        try {
-            Object value = JsonPath.read(body, path);
-            return value == null ? null : String.valueOf(value);
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /** 替换 {{xxx}} 与 {{env:xxx}} 占位符；未解析到的占位符原样保留 */
-    private String substitute(String text, Map<String, String> envVars, Map<String, String> vars) {
-        if (text == null || text.isBlank()) {
-            return text;
-        }
-        Matcher matcher = VAR_PATTERN.matcher(text);
-        StringBuffer sb = new StringBuffer();
-        while (matcher.find()) {
-            String expr = matcher.group(1).trim();
-            String value = expr.startsWith("env:") ? envVars.get(expr.substring(4)) : vars.get(expr);
-            if (value != null) {
-                matcher.appendReplacement(sb, Matcher.quoteReplacement(value));
-            } else {
-                matcher.appendReplacement(sb, matcher.group(0));
-            }
-        }
-        matcher.appendTail(sb);
-        return sb.toString();
-    }
-
-    private Map<String, String> parseStringMap(String json, Map<String, String> envVars, Map<String, String> vars) {
-        Map<String, String> map = new HashMap<>();
-        JsonNode node = parseJson(json);
-        if (node == null || !node.isObject()) {
-            return map;
-        }
-        node.fields().forEachRemaining(e -> {
-            String value = e.getValue().isValueNode() ? e.getValue().asText() : e.getValue().toString();
-            map.put(e.getKey(), substitute(value, envVars, vars));
-        });
-        return map;
-    }
-
-    private String substituteJsonString(String json, Map<String, String> envVars, Map<String, String> vars) {
-        JsonNode node = parseJson(json);
-        if (node == null) {
-            return substitute(json, envVars, vars);
-        }
-        return substituteJson(node, envVars, vars).toString();
-    }
-
-    private JsonNode substituteJson(JsonNode node, Map<String, String> envVars, Map<String, String> vars) {
-        if (node.isTextual()) {
-            return TextNode.valueOf(substitute(node.asText(), envVars, vars));
-        }
-        if (node.isArray()) {
-            ArrayNode arr = objectMapper.createArrayNode();
-            node.forEach(item -> arr.add(substituteJson(item, envVars, vars)));
-            return arr;
-        }
-        if (node.isObject()) {
-            ObjectNode obj = objectMapper.createObjectNode();
-            node.fields().forEachRemaining(e -> obj.set(e.getKey(), substituteJson(e.getValue(), envVars, vars)));
-            return obj;
-        }
-        return node;
-    }
-
-    private void parseEnvVars(String variablesJson, Map<String, String> target) {
-        JsonNode node = parseJson(variablesJson);
-        if (node == null || !node.isObject()) {
-            return;
-        }
-        node.fields().forEachRemaining(e -> {
-            if (e.getValue().isValueNode()) {
-                target.put(e.getKey(), e.getValue().asText());
-            }
-        });
-    }
-
-    private JsonNode parseJson(String json) {
-        if (json == null || json.isBlank()) {
-            return null;
-        }
-        try {
-            return objectMapper.readTree(json);
-        } catch (Exception e) {
-            return null;
-        }
-    }
 
     private RestClient buildRestClient(int timeoutMs) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -649,15 +548,36 @@ public class ExecutionServiceImpl implements ExecutionService {
     // ---------- 查询 ----------
 
     @Override
-    public Page<ExecutionSummaryVO> list(Long projectId, long page, long size) {
+    public Page<ExecutionSummaryVO> list(Long projectId, long page, long size, Long focusId, Integer execType) {
         projectService.requireRead(projectId);
-        Page<Execution> executionPage = executionMapper.selectPage(new Page<>(page, size),
-                new LambdaQueryWrapper<Execution>()
-                        .eq(Execution::getProjectId, projectId)
-                        .orderByDesc(Execution::getId));
+        long targetPage = focusId == null ? Math.max(page, 1) : focusPageOf(projectId, focusId, size);
+        LambdaQueryWrapper<Execution> wrapper = new LambdaQueryWrapper<Execution>()
+                .eq(Execution::getProjectId, projectId)
+                .orderByDesc(Execution::getId);
+        if (execType != null) {
+            wrapper.eq(Execution::getExecType, execType);
+        }
+        Page<Execution> executionPage = executionMapper.selectPage(new Page<>(targetPage, size), wrapper);
         Page<ExecutionSummaryVO> voPage = new Page<>(executionPage.getCurrent(), executionPage.getSize(), executionPage.getTotal());
         voPage.setRecords(executionPage.getRecords().stream().map(this::toSummary).toList());
         return voPage;
+    }
+
+    /**
+     * 计算执行记录在项目内（按 id 倒序）的页码：从通知跳转时直接落到该记录所在页，省去逐页翻找。
+     * 记录不属于该项目或已被删除时回到第 1 页。
+     */
+    private long focusPageOf(Long projectId, Long focusId, long size) {
+        Long exists = executionMapper.selectCount(new LambdaQueryWrapper<Execution>()
+                .eq(Execution::getProjectId, projectId)
+                .eq(Execution::getId, focusId));
+        if (exists == null || exists == 0) {
+            return 1;
+        }
+        Long newer = executionMapper.selectCount(new LambdaQueryWrapper<Execution>()
+                .eq(Execution::getProjectId, projectId)
+                .gt(Execution::getId, focusId));
+        return (newer == null ? 0L : newer) / Math.max(size, 1) + 1;
     }
 
     @Override
@@ -676,7 +596,8 @@ public class ExecutionServiceImpl implements ExecutionService {
         }
         Page<ExecutionDetail> detailPage = detailMapper.selectPage(new Page<>(page, size), wrapper);
         List<Long> caseIds = detailPage.getRecords().stream()
-                .map(ExecutionDetail::getCaseId).distinct().toList();
+                .map(ExecutionDetail::getCaseId)
+                .filter(Objects::nonNull).distinct().toList();
         Map<Long, TestCase> caseMap = caseIds.isEmpty() ? Map.of()
                 : testCaseMapper.selectBatchIds(caseIds).stream()
                 .collect(Collectors.toMap(TestCase::getId, Function.identity(), (a, b) -> a));
@@ -693,7 +614,8 @@ public class ExecutionServiceImpl implements ExecutionService {
         if (d == null || !d.getExecutionId().equals(executionId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "执行明细不存在");
         }
-        TestCase tc = testCaseMapper.selectById(d.getCaseId());
+        // UI 执行的明细没有关联用例（case_id 为空），跳过用例查询
+        TestCase tc = d.getCaseId() == null ? null : testCaseMapper.selectById(d.getCaseId());
         return toDetailVO(d, tc == null ? Map.of() : Map.of(tc.getId(), tc));
     }
 
@@ -710,6 +632,7 @@ public class ExecutionServiceImpl implements ExecutionService {
         ExecutionSummaryVO vo = new ExecutionSummaryVO();
         vo.setId(e.getId());
         vo.setProjectId(e.getProjectId());
+        vo.setExecType(e.getExecType());
         vo.setTriggerType(e.getTriggerType());
         vo.setStatus(e.getStatus());
         vo.setTotalCases(e.getTotalCases());
@@ -730,7 +653,7 @@ public class ExecutionServiceImpl implements ExecutionService {
     }
 
     private ExecutionDetailVO toDetailVO(ExecutionDetail d, Map<Long, TestCase> caseMap) {
-        TestCase tc = caseMap.get(d.getCaseId());
+        TestCase tc = d.getCaseId() == null ? null : caseMap.get(d.getCaseId());
         String caseName = tc == null ? null : tc.getName();
         String method = tc == null ? null : tc.getMethod();
         String urlTemplate = tc == null ? null : tc.getUrlTemplate();

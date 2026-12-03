@@ -14,6 +14,9 @@ public class ScheduledTaskVO {
 
     private Long projectId;
 
+    /** 1 接口 / 2 UI */
+    private Integer execType;
+
     private String name;
 
     private String cron;

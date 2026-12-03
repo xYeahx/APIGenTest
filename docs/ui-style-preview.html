@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>APIGenTest · UI 风格升级方案（预览）</title>
+<style>
+/* ================= 设计令牌 ================= */
+:root{
+  --brand-50:#eef4ff; --brand-100:#d7e5ff; --brand-500:#2f6fed; --brand-600:#2560d8; --brand-700:#1d4ed8;
+  --success:#16a34a; --success-bg:#e8f8ee; --success-line:#bfe9cf;
+  --warning:#d97706; --warning-bg:#fef3e2; --warning-line:#f6d9ae;
+  --danger:#dc2626;  --danger-bg:#fdecec;  --danger-line:#f7c9c9;
+  --violet:#7c3aed;  --violet-bg:#f3eeff;  --violet-line:#ddd0fb;
+  --info:#64748b;    --info-bg:#f1f5f9;    --info-line:#dde3ea;
+
+  --text-1:#0f172a; --text-2:#475569; --text-3:#94a3b8;
+  --surface:#ffffff; --surface-2:#f8fafc; --canvas:#f6f8fb;
+  --border:#e6ebf2; --border-strong:#d8e0ea;
+
+  --r-card:10px; --r-ctl:8px; --r-pill:999px;
+  --shadow-sm:0 1px 2px rgba(15,23,42,.05), 0 1px 3px rgba(15,23,42,.04);
+  --shadow-md:0 10px 30px rgba(15,23,42,.09);
+  --dur:120ms; --ease:cubic-bezier(.4,0,.2,1);
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:Consolas,"JetBrains Mono",Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--canvas);color:var(--text-1);font-family:var(--font);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1200px;margin:0 auto;padding:32px 24px 72px}
+h1{font-size:22px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:var(--text-2);font-size:13px;margin:0 0 8px}
+h2{font-size:15px;font-weight:600;margin:40px 0 2px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:3px;height:14px;border-radius:2px;background:var(--brand-500)}
+.sec-desc{color:var(--text-3);font-size:12px;margin:4px 0 16px 11px}
+.tnum{font-variant-numeric:tabular-nums}
+
+/* ================= 令牌展示 ================= */
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px}
+.sw{background:#fff;border:1px solid var(--border);border-radius:var(--r-ctl);overflow:hidden;box-shadow:var(--shadow-sm)}
+.sw i{display:block;height:42px}
+.sw div{padding:7px 10px;font-size:11px;font-family:var(--mono);color:var(--text-2);border-top:1px solid var(--border)}
+.sw b{display:block;font-family:var(--font);font-size:11px;font-weight:600;color:var(--text-1)}
+.tok-row{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
+.tok-box{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-sm);padding:16px}
+.tok-title{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:12px;letter-spacing:.02em}
+.type-row{display:flex;align-items:baseline;gap:12px;padding:6px 0;border-bottom:1px dashed var(--border)}
+.type-row:last-child{border:none}
+.type-meta{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-3)}
+
+/* ================= 对比布局 ================= */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.pane{background:#fbfcfe;border:1px dashed var(--border-strong);border-radius:12px;padding:14px}
+.pane-label{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px;display:flex;align-items:center;gap:6px}
+.pane-label.before{color:#b45309}
+.pane-label.after{color:var(--brand-600)}
+.note{font-size:12px;color:var(--text-3);margin-top:10px}
+/* ---------- BEFORE：当前 Element 默认观感 ---------- */
+.card-b{background:#fff;border:1px solid #ebeef5;border-radius:4px;box-shadow:0 2px 12px 0 rgba(0,0,0,.1);overflow:hidden}
+.card-b-head{padding:14px 20px;border-bottom:1px solid #ebeef5;font-size:14px;color:#303133}
+.card-b-body{padding:20px}
+.row-b{display:flex;justify-content:space-between;font-size:13px;padding:5px 0}
+.row-b span{color:#909399}
+.row-b b{color:#303133;font-weight:400}
+.tag-b{display:inline-block;font-size:12px;line-height:20px;padding:0 9px;border-radius:4px;border:1px solid #a0cfff;background:#ecf5ff;color:#409eff}
+.tag-b.ok{border-color:#b3e19d;background:#f0f9eb;color:#67c23a}
+.tag-b.bad{border-color:#fab6b6;background:#fef0f0;color:#f56c6c}
+.tbl-b{width:100%;border-collapse:collapse;font-size:13px}
+.tbl-b th{text-align:left;font-weight:400;font-size:13px;color:#909399;padding:9px 10px;border-bottom:1px solid #ebeef5;background:#fff}
+.tbl-b td{padding:11px 10px;border-bottom:1px solid #ebeef5;color:#606266}
+.tbl-b tbody tr:hover{background:#f5f7fa}
+.ring-b{width:88px;height:88px;border-radius:50%;background:conic-gradient(#409eff 0 78%,#ebeef5 78% 100%);display:flex;align-items:center;justify-content:center;position:relative;flex:0 0 auto}
+.ring-b::after{content:"";position:absolute;inset:9px;border-radius:50%;background:#fff}
+.ring-b span{position:relative;font-size:15px;color:#303133}
+
+/* ---------- AFTER：升级后的同一组件 ---------- */
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-sm);overflow:hidden}
+.panel-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--border)}
+.panel-title{font-size:14px;font-weight:600;letter-spacing:-.005em}
+.panel-desc{font-size:12px;color:var(--text-3);margin-top:2px}
+.panel-body{padding:16px}
+.link{color:var(--brand-600);font-size:13px;text-decoration:none;display:inline-flex;align-items:center;gap:4px}
+.link:hover{color:var(--brand-700)}
+
+.proj{display:flex;gap:16px;align-items:center;padding:16px;border:1px solid var(--border);border-radius:var(--r-card);background:#fff;box-shadow:var(--shadow-sm);cursor:pointer;transition:box-shadow var(--dur) var(--ease),transform var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.proj:hover{box-shadow:var(--shadow-md);transform:translateY(-1px);border-color:var(--border-strong)}
+.proj-main{flex:1;min-width:0}
+.proj-name{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.proj-name em{font-style:normal;font-size:12px;font-weight:500;color:var(--text-3);font-family:var(--mono)}
+.metrics{display:grid;gap:8px}
+.metric{display:grid;grid-template-columns:64px 1fr 46px;align-items:center;gap:10px;font-size:12px}
+.metric span{color:var(--text-2)}
+.metric b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.mbar{height:4px;border-radius:2px;background:var(--surface-2);overflow:hidden}
+.mbar i{display:block;height:100%;border-radius:2px}
+
+.ring{width:74px;height:74px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;flex:0 0 auto}
+.ring::after{content:"";position:absolute;inset:7px;border-radius:50%;background:#fff}
+.ring span{position:relative;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.ring em{position:relative;font-style:normal;font-size:10px;color:var(--text-3);margin-top:-1px}
+
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:var(--r-pill);font-size:12px;font-weight:500;border:1px solid transparent;white-space:nowrap}
+.pill i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.pill.ok{color:#15803d;background:var(--success-bg);border-color:var(--success-line)}
+.pill.bad{color:#b91c1c;background:var(--danger-bg);border-color:var(--danger-line)}
+.pill.warn{color:#a15c07;background:var(--warning-bg);border-color:var(--warning-line)}
+.pill.info{color:#475569;background:var(--info-bg);border-color:var(--info-line)}
+.pill.brand{color:var(--brand-700);background:var(--brand-50);border-color:var(--brand-100)}
+
+.method{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:6px;border:1px solid;display:inline-block}
+.method.get{color:#0f7a3d;background:var(--success-bg);border-color:var(--success-line)}
+.method.post{color:var(--brand-700);background:var(--brand-50);border-color:var(--brand-100)}
+.method.put{color:#a15c07;background:var(--warning-bg);border-color:var(--warning-line)}
+.method.del{color:#b91c1c;background:var(--danger-bg);border-color:var(--danger-line)}
+.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+.tbl th{text-align:left;font-weight:500;color:var(--text-3);font-size:12px;letter-spacing:.01em;background:var(--surface-2);padding:9px 14px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{padding:11px 14px;border-bottom:1px solid var(--border);color:var(--text-2)}
+.tbl td.strong{color:var(--text-1);font-weight:500}
+.tbl tbody tr{transition:background var(--dur) var(--ease)}
+.tbl tbody tr:hover{background:var(--surface-2)}
+.tbl tbody tr:last-child td{border-bottom:none}
+.tbl tbody tr.fail{box-shadow:inset 3px 0 0 var(--danger)}
+
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.kpi{background:#fff;border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-sm);padding:15px 16px;transition:box-shadow var(--dur) var(--ease)}
+.kpi:hover{box-shadow:var(--shadow-md)}
+.kpi-top{display:flex;align-items:center;justify-content:space-between}
+.kpi-label{font-size:12px;color:var(--text-2)}
+.kpi-ico{width:30px;height:30px;border-radius:var(--r-ctl);background:var(--brand-50);color:var(--brand-600);display:flex;align-items:center;justify-content:center}
+.kpi-val{font-size:26px;font-weight:600;letter-spacing:-.02em;margin-top:12px;line-height:1.1;font-variant-numeric:tabular-nums}
+.kpi-val small{font-size:12px;font-weight:500;color:var(--text-3);margin-left:3px;letter-spacing:0}
+.kpi-foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:500;padding:1px 7px;border-radius:var(--r-pill)}
+.chip.up{color:#15803d;background:var(--success-bg)}
+.chip.down{color:#b91c1c;background:var(--danger-bg)}
+.spark{display:block}
+
+.page-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px}
+.crumb{font-size:12px;color:var(--text-3);display:flex;align-items:center;gap:6px;margin-bottom:7px}
+.crumb a{color:var(--text-3);text-decoration:none}
+.crumb a:hover{color:var(--brand-600)}
+h3.title{font-size:18px;font-weight:600;margin:0;display:flex;align-items:center;gap:10px;letter-spacing:-.01em}
+.meta-row{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}
+.btn{height:32px;padding:0 13px;border-radius:var(--r-ctl);font-size:13px;font-family:var(--font);border:1px solid var(--border-strong);background:#fff;color:var(--text-2);cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all var(--dur) var(--ease)}
+.btn:hover{border-color:var(--brand-500);color:var(--brand-600);background:var(--brand-50)}
+.btn.primary{background:var(--brand-500);border-color:var(--brand-500);color:#fff;font-weight:500}
+.btn.primary:hover{background:var(--brand-600);border-color:var(--brand-600);color:#fff;box-shadow:0 2px 8px rgba(47,111,237,.28)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:var(--surface-2);border-color:transparent;color:var(--brand-600)}
+
+.tabs{display:flex;gap:26px;padding:0 18px;border-bottom:1px solid var(--border);background:#fff}
+.tab{position:relative;padding:12px 0;font-size:14px;color:var(--text-2);cursor:pointer;display:flex;align-items:center;gap:7px;transition:color var(--dur) var(--ease)}
+.tab:hover{color:var(--text-1)}
+.tab.active{color:var(--brand-600);font-weight:600}
+.tab.active::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:2px;background:var(--brand-500)}
+.tab .count{font-size:11px;padding:1px 6px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-3);font-weight:500;font-variant-numeric:tabular-nums}
+.tab.active .count{background:var(--brand-50);color:var(--brand-600)}
+
+.toolbar{display:flex;align-items:center;gap:8px;padding:12px 16px;flex-wrap:wrap}
+.input{height:32px;border:1px solid var(--border-strong);border-radius:var(--r-ctl);padding:0 12px;font-size:13px;font-family:var(--font);color:var(--text-1);background:#fff;min-width:210px;transition:border-color var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
+.input::placeholder{color:var(--text-3)}
+.input:focus{outline:none;border-color:var(--brand-500);box-shadow:0 0 0 3px rgba(47,111,237,.14)}
+.select{height:32px;border:1px solid var(--border-strong);border-radius:var(--r-ctl);padding:0 10px;font-size:13px;color:var(--text-2);background:#fff}
+.spacer{flex:1}
+.bulkbar{display:flex;align-items:center;gap:12px;padding:9px 16px;background:var(--brand-50);border-bottom:1px solid var(--brand-100);font-size:13px;color:var(--brand-700)}
+
+.code{font-family:var(--mono);font-size:12px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-ctl);padding:10px 12px;color:#334155;white-space:pre;overflow:auto}
+
+.dodont{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.dd{border-radius:var(--r-card);padding:14px 16px;font-size:13px;border:1px solid}
+.do{background:var(--success-bg);border-color:var(--success-line);color:#14532d}
+.dont{background:var(--danger-bg);border-color:var(--danger-line);color:#7f1d1d}
+.dodont ul{margin:8px 0 0;padding-left:18px}
+.dodont li{margin:5px 0}
+.stack{display:grid;gap:14px}
+
+@media (max-width:960px){
+  .compare,.tok-row,.dodont{grid-template-columns:1fr}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>APIGenTest · UI 风格升级方案预览</h1>
+  <p class="sub">目标：从「元素堆叠的默认极简」变成「有层级、有密度、有语义色的专业工具感」。不加装饰性视觉，加的是结构与语言。</p>
+  <p class="sub" style="color:var(--text-3);font-size:12px">本页为独立静态预览（不参与构建），改动前可先用它对齐风格。</p>
+
+  <h2>一、设计令牌</h2>
+  <p class="sec-desc">先把颜色 / 圆角 / 阴影 / 间距收敛成一套变量，再覆盖 Element Plus 的 CSS 变量。这是全局质感提升最快的一步。</p>
+  <div class="swatches">
+    <div class="sw"><i style="background:var(--brand-500)"></i><div><b>brand-500</b>#2f6fed</div></div>
+    <div class="sw"><i style="background:var(--brand-50)"></i><div><b>brand-50</b>#eef4ff</div></div>
+    <div class="sw"><i style="background:var(--success)"></i><div><b>success</b>#16a34a</div></div>
+    <div class="sw"><i style="background:var(--warning)"></i><div><b>warning</b>#d97706</div></div>
+    <div class="sw"><i style="background:var(--danger)"></i><div><b>danger</b>#dc2626</div></div>
+    <div class="sw"><i style="background:var(--violet)"></i><div><b>violet</b>#7c3aed</div></div>
+    <div class="sw"><i style="background:var(--text-1)"></i><div><b>text-1</b>#0f172a</div></div>
+    <div class="sw"><i style="background:var(--text-2)"></i><div><b>text-2</b>#475569</div></div>
+    <div class="sw"><i style="background:var(--text-3)"></i><div><b>text-3</b>#94a3b8</div></div>
+    <div class="sw"><i style="background:var(--border)"></i><div><b>border</b>#e6ebf2</div></div>
+    <div class="sw"><i style="background:var(--surface-2)"></i><div><b>surface-2</b>#f8fafc</div></div>
+    <div class="sw"><i style="background:var(--canvas)"></i><div><b>canvas</b>#f6f8fb</div></div>
+  </div>
+
+  <div class="tok-row">
+    <div class="tok-box">
+      <div class="tok-title">字号阶梯（只用这 6 级）</div>
+      <div class="type-row"><span style="font-size:22px;font-weight:600">页面标题 22</span><span class="type-meta">600</span></div>
+      <div class="type-row"><span style="font-size:18px;font-weight:600">区块标题 18</span><span class="type-meta">600</span></div>
+      <div class="type-row"><span style="font-size:14px">正文 / 表格 14</span><span class="type-meta">400</span></div>
+      <div class="type-row"><span style="font-size:13px;color:var(--text-2)">次要信息 13</span><span class="type-meta">400</span></div>
+      <div class="type-row"><span style="font-size:12px;color:var(--text-3)">标签 / 注释 12</span><span class="type-meta">400</span></div>
+      <div class="type-row"><span style="font-family:var(--mono);font-size:12px">/api/users/{id}</span><span class="type-meta">mono</span></div>
+    </div>
+    <div class="tok-box">
+      <div class="tok-title">圆角 / 阴影 / 间距</div>
+      <div style="display:flex;gap:16px;align-items:flex-end;margin-bottom:16px">
+        <div style="text-align:center"><div style="width:56px;height:38px;border-radius:var(--r-card);background:#fff;border:1px solid var(--border);box-shadow:var(--shadow-sm)"></div><div class="type-meta" style="margin-top:6px">card 10px</div></div>
+        <div style="text-align:center"><div style="width:56px;height:38px;border-radius:var(--r-ctl);background:#fff;border:1px solid var(--border);box-shadow:var(--shadow-sm)"></div><div class="type-meta" style="margin-top:6px">control 8px</div></div>
+        <div style="text-align:center"><div style="width:56px;height:38px;border-radius:var(--r-pill);background:var(--brand-50);border:1px solid var(--brand-100)"></div><div class="type-meta" style="margin-top:6px">pill 999</div></div>
+        <div style="text-align:center"><div style="width:56px;height:38px;border-radius:var(--r-card);background:#fff;border:1px solid var(--border);box-shadow:var(--shadow-md)"></div><div class="type-meta" style="margin-top:6px">弹层专用</div></div>
+      </div>
+      <div class="code">--sp: 4 8 12 16 20 24 32
+--dur: 120ms   --ease: cubic-bezier(.4,0,.2,1)
+卡片 = 1px 细边框 + shadow-sm，禁止大投影</div>
+    </div>
+  </div>
+  <h2>二、同一组件的前后对比</h2>
+  <p class="sec-desc">组件没变、信息没变，变的是：排版层级、语义色、留白节奏、状态语言。</p>
+
+  <div class="compare">
+    <div class="pane">
+      <div class="pane-label before">● 现在（Element 默认）</div>
+      <div class="card-b">
+        <div class="card-b-head">DummyJSON 示例项目</div>
+        <div class="card-b-body" style="display:flex;gap:20px;align-items:center">
+          <div class="ring-b"><span>78%</span></div>
+          <div style="flex:1">
+            <div class="row-b"><span>接口</span><b>7</b></div>
+            <div class="row-b"><span>用例</span><b>24</b></div>
+            <div class="row-b"><span>已覆盖接口</span><b>5</b></div>
+            <div class="row-b"><span>最近执行</span><b><span class="tag-b bad">有失败</span></b></div>
+            <div class="row-b"><span>通过率</span><b>91.7%</b></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">问题：标签与正文同色、数据无对齐基准、圆环与数字脱节、卡片是「浅投影 + 4px 圆角」的默认感。</div>
+    </div>
+
+    <div class="pane">
+      <div class="pane-label after">● 升级后</div>
+      <div class="proj">
+        <div class="ring" style="background:conic-gradient(var(--success) 0 92%, var(--surface-2) 92% 100%)">
+          <span>92%</span><em>通过率</em>
+        </div>
+        <div class="proj-main">
+          <div class="proj-name">DummyJSON 示例项目
+            <span class="pill ok"><i></i>全部通过</span>
+            <em>2 小时前</em>
+          </div>
+          <div class="metrics">
+            <div class="metric"><span>接口覆盖</span><div class="mbar"><i style="width:71%;background:var(--brand-500)"></i></div><b>5/7</b></div>
+            <div class="metric"><span>用例规模</span><div class="mbar"><i style="width:100%;background:var(--violet)"></i></div><b>24</b></div>
+            <div class="metric"><span>执行耗时</span><div class="mbar"><i style="width:38%;background:var(--info)"></i></div><b>3.2s</b></div>
+          </div>
+        </div>
+      </div>
+      <div class="note">同样的数据：状态用「色 + 形 + 文案」三重编码，数字右对齐等宽，进度条给量感，卡片 hover 抬起 1px。</div>
+    </div>
+  </div>
+
+  <div class="compare" style="margin-top:20px">
+    <div class="pane">
+      <div class="pane-label before">● 现在（Element 默认表格）</div>
+      <div class="card-b">
+        <div class="card-b-head">最近执行</div>
+        <table class="tbl-b">
+          <thead><tr><th>时间</th><th>项目</th><th>结果</th><th>通过/失败</th></tr></thead>
+          <tbody>
+            <tr><td>09-17 10:24:31</td><td>DummyJSON</td><td><span class="tag-b bad">有失败</span></td><td>22 / 2</td></tr>
+            <tr><td>09-17 09:02:07</td><td>订单服务</td><td><span class="tag-b ok">全部通过</span></td><td>18 / 0</td></tr>
+            <tr><td>09-16 21:15:44</td><td>用户中心</td><td><span class="tag-b ok">全部通过</span></td><td>31 / 0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">问题：表头与内容同字重、行高一致导致无扫描节奏、状态色是默认调色板、无行内可操作线索。</div>
+    </div>
+
+    <div class="pane">
+      <div class="pane-label after">● 升级后</div>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <div class="panel-title">最近执行</div>
+            <div class="panel-desc">近 24 小时内的全部运行记录</div>
+          </div>
+          <a class="link" href="#">查看全部 →</a>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>时间</th><th>项目</th><th>结果</th><th style="text-align:right">通过 / 失败</th><th style="text-align:right">耗时</th></tr></thead>
+          <tbody>
+            <tr class="fail">
+              <td class="tnum">09-17 10:24:31</td><td class="strong">DummyJSON</td>
+              <td><span class="pill bad"><i></i>有失败</span></td>
+              <td class="tnum" style="text-align:right"><b style="color:var(--success)">22</b> <span style="color:var(--text-3)">/</span> <b style="color:var(--danger)">2</b></td>
+              <td class="tnum" style="text-align:right">3.21 s</td>
+            </tr>
+            <tr>
+              <td class="tnum">09-17 09:02:07</td><td class="strong">订单服务</td>
+              <td><span class="pill ok"><i></i>全部通过</span></td>
+              <td class="tnum" style="text-align:right"><b style="color:var(--success)">18</b> <span style="color:var(--text-3)">/</span> 0</td>
+              <td class="tnum" style="text-align:right">1.84 s</td>
+            </tr>
+            <tr>
+              <td class="tnum">09-16 21:15:44</td><td class="strong">用户中心</td>
+              <td><span class="pill ok"><i></i>全部通过</span></td>
+              <td class="tnum" style="text-align:right"><b style="color:var(--success)">31</b> <span style="color:var(--text-3)">/</span> 0</td>
+              <td class="tnum" style="text-align:right">2.07 s</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="note">表头压暗压小、数据行提亮、失败行左侧 3px 红条（不靠整行染色）、数字等宽右对齐、耗时带单位。</div>
+    </div>
+  </div>
+  <h2>三、页面级应用示例</h2>
+  <p class="sec-desc">以「项目详情」为例：面包屑 + 头部动作区 + 带计数的 Tab + 工具栏 + 批量操作条 + 语义色方法标签。</p>
+
+  <div class="page-head">
+    <div>
+      <div class="crumb"><a href="#">项目管理</a> <span>/</span> <b style="font-weight:400;color:var(--text-2)">DummyJSON 示例项目</b></div>
+      <h3 class="title">DummyJSON 示例项目
+        <span class="pill brand">所有者</span>
+      </h3>
+      <div class="meta-row">
+        <span class="pill info">7 个接口</span>
+        <span class="pill info">24 个用例</span>
+        <span class="pill info">2 个环境</span>
+        <span class="pill ok"><i></i>2 小时前执行 · 92% 通过</span>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;padding-top:22px">
+      <button class="btn ghost">导入文档</button>
+      <button class="btn">AI 生成用例</button>
+      <button class="btn primary">▶ 执行全部用例</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="tabs">
+      <div class="tab active">接口管理 <span class="count">7</span></div>
+      <div class="tab">用例管理 <span class="count">24</span></div>
+      <div class="tab">执行历史 <span class="count">8</span></div>
+      <div class="tab">测试报告</div>
+      <div class="tab">定时任务 <span class="count">2</span></div>
+      <div class="tab">项目成员 <span class="count">3</span></div>
+    </div>
+
+    <div class="toolbar">
+      <input class="input" placeholder="搜索用例名 / 接口路径…" />
+      <select class="select"><option>全部分组</option></select>
+      <select class="select"><option>全部状态</option></select>
+      <div class="spacer"></div>
+      <button class="btn ghost">导出</button>
+      <button class="btn primary">+ 新建用例</button>
+    </div>
+
+    <div class="bulkbar">
+      <span>已选 <b>2</b> 项</span>
+      <div class="spacer"></div>
+      <button class="btn ghost" style="height:26px;color:var(--brand-700)">批量启用</button>
+      <button class="btn ghost" style="height:26px;color:var(--brand-700)">批量禁用</button>
+      <button class="btn ghost" style="height:26px;color:var(--brand-700)">执行选中</button>
+      <button class="btn ghost" style="height:26px;color:#b91c1c">删除</button>
+    </div>
+
+    <table class="tbl">
+      <thead>
+        <tr>
+          <th style="width:36px"></th>
+          <th style="width:82px">方法</th>
+          <th>用例名称</th>
+          <th style="width:190px">接口路径</th>
+          <th style="width:110px">最近结果</th>
+          <th style="width:120px">用例覆盖</th>
+          <th style="width:80px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><input type="checkbox" checked /></td>
+          <td><span class="method get">GET</span></td>
+          <td class="strong">获取用户列表 - 正常分页</td>
+          <td style="font-family:var(--mono);font-size:12px;color:var(--text-2)">/users</td>
+          <td><span class="pill ok"><i></i>通过</span></td>
+          <td><div class="mbar"><i style="width:100%;background:var(--success)"></i></div></td>
+          <td style="text-align:right"><a class="link" href="#">详情</a></td>
+        </tr>
+        <tr>
+          <td><input type="checkbox" checked /></td>
+          <td><span class="method post">POST</span></td>
+          <td class="strong">新增商品 - 缺少必填字段</td>
+          <td style="font-family:var(--mono);font-size:12px;color:var(--text-2)">/products/add</td>
+          <td><span class="pill bad"><i></i>断言失败</span></td>
+          <td><div class="mbar"><i style="width:60%;background:var(--warning)"></i></div></td>
+          <td style="text-align:right"><a class="link" href="#">详情</a></td>
+        </tr>
+        <tr>
+          <td><input type="checkbox" /></td>
+          <td><span class="method put">PUT</span></td>
+          <td class="strong">更新购物车 - 边界值</td>
+          <td style="font-family:var(--mono);font-size:12px;color:var(--text-2)">/carts/{id}</td>
+          <td><span class="pill warn"><i></i>执行中</span></td>
+          <td><div class="mbar"><i style="width:4%;background:var(--text-3)"></i></div></td>
+          <td style="text-align:right"><a class="link" href="#">详情</a></td>
+        </tr>
+        <tr>
+          <td><input type="checkbox" /></td>
+          <td><span class="method del">DELETE</span></td>
+          <td class="strong">删除用户 - 权限校验</td>
+          <td style="font-family:var(--mono);font-size:12px;color:var(--text-2)">/users/{id}</td>
+          <td><span class="pill info"><i></i>未执行</span></td>
+          <td><div class="mbar"><i style="width:30%;background:var(--info)"></i></div></td>
+          <td style="text-align:right"><a class="link" href="#">详情</a></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">方法色（GET 绿 / POST 蓝 / PUT 橙 / DELETE 红）在全系统统一复用，是最省钱也最有效的「专业感」来源。</div>
+  <h2>四、指标卡（概览 / 实验统计 / 报告通用）</h2>
+  <p class="sec-desc">一个 StatCard 组件覆盖三个页面，让「丰富」来自复用的一致性，而不是每个页面各写一套。</p>
+  <div class="kpis" style="margin-top:16px">
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-label">用例总数</span>
+        <span class="kpi-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+      </div>
+      <div class="kpi-val">148 <small>个</small></div>
+      <div class="kpi-foot"><span class="chip up">▲ 12.4%</span>
+        <svg class="spark" width="72" height="22" viewBox="0 0 72 22"><polyline points="0,17 12,14 24,16 36,10 48,12 60,6 72,7" fill="none" stroke="#2f6fed" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-label">接口覆盖率</span>
+        <span class="kpi-ico" style="background:var(--success-bg);color:var(--success)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+      </div>
+      <div class="kpi-val">86.5 <small>%</small></div>
+      <div class="kpi-foot"><span class="chip up">▲ 4.1%</span>
+        <svg class="spark" width="72" height="22" viewBox="0 0 72 22"><polyline points="0,16 12,15 24,11 36,12 48,8 60,5 72,4" fill="none" stroke="#16a34a" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-label">最近通过率</span>
+        <span class="kpi-ico" style="background:var(--warning-bg);color:var(--warning)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg></span>
+      </div>
+      <div class="kpi-val">91.7 <small>%</small></div>
+      <div class="kpi-foot"><span class="chip down">▼ 2.3%</span>
+        <svg class="spark" width="72" height="22" viewBox="0 0 72 22"><polyline points="0,8 12,6 24,10 36,9 48,13 60,15 72,14" fill="none" stroke="#d97706" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-top"><span class="kpi-label">平均耗时</span>
+        <span class="kpi-ico" style="background:var(--violet-bg);color:var(--violet)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg></span>
+      </div>
+      <div class="kpi-val">1.84 <small>s</small></div>
+      <div class="kpi-foot"><span class="chip up">▲ 0.6%</span>
+        <svg class="spark" width="72" height="22" viewBox="0 0 72 22"><polyline points="0,12 12,13 24,9 36,11 48,7 60,8 72,6" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <h2>五、验收清单：丰富 vs 华而不实</h2>
+  <p class="sec-desc">判断标准只有一条：这个视觉元素是否帮用户更快做判断？是→保留，否→删。</p>
+  <div class="dodont">
+    <div class="dd do"><b>✅ 值得做（提升信息效率）</b>
+      <ul>
+        <li>统一的令牌 + Element 变量覆盖</li>
+        <li>语义色语言：状态 / 方法 / 严重度 / 角色</li>
+        <li>面包屑 + 区块标题 + 描述文案的层级</li>
+        <li>表格工具栏、批量操作条、行内 hover 线索</li>
+        <li>空状态给下一步动作，首屏用骨架屏</li>
+        <li>数字等宽对齐、单位弱化、指标卡带环比</li>
+        <li>图表统一字号 / 图例 / 网格线规范</li>
+      </ul>
+    </div>
+    <div class="dd dont"><b>⛔ 避免做（看起来热闹）</b>
+      <ul>
+        <li>大面积渐变、玻璃拟态、霓虹发光</li>
+        <li>每张卡片都加大投影 + 20px 大圆角</li>
+        <li>第二个装饰性主色（主色只能有一个）</li>
+        <li>数据页塞插画 / 大图 Banner</li>
+        <li>超过 200ms 的动画、无意义的进场动效</li>
+        <li>每个模块换一套配色主题</li>
+        <li>深色模式当作「功能」优先做</li>
+      </ul>
+    </div>
+  </div>
+</div>
+</body>
+</html>

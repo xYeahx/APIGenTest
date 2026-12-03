@@ -21,6 +21,8 @@ public enum ErrorCode {
     FORBIDDEN(30002, "无权限执行该操作"),
     ACCOUNT_DISABLED(30003, "账号已被禁用"),
     INVALID_CREDENTIALS(30004, "用户名或密码错误"),
+    CAPTCHA_REQUIRED(30005, "请输入验证码"),
+    CAPTCHA_INVALID(30006, "验证码错误或已过期"),
 
     // 4xxxx 业务状态
     ILLEGAL_STATE(40001, "当前业务状态不允许该操作"),

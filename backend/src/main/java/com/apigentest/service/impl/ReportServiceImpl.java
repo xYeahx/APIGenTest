@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -108,17 +109,18 @@ public class ReportServiceImpl implements ReportService {
         ReportVO vo = new ReportVO();
         vo.setExecution(execution);
 
-        // 失败 TOP：按用例分组统计失败次数
-        Map<Long, List<ExecutionDetail>> byCase = failed.stream()
-                .collect(Collectors.groupingBy(ExecutionDetail::getCaseId));
-        List<ReportVO.FailedTopItem> top = byCase.entrySet().stream().map(e -> {
+        // 失败 TOP：接口执行按用例分组，UI 执行按场景分组（execution_detail.case_id 为空）
+        Map<String, List<ExecutionDetail>> byTarget = failed.stream()
+                .collect(Collectors.groupingBy(this::targetKey));
+        List<ReportVO.FailedTopItem> top = byTarget.values().stream().map(items -> {
+            ExecutionDetail last = items.get(items.size() - 1);
             ReportVO.FailedTopItem item = new ReportVO.FailedTopItem();
-            item.setCaseId(e.getKey());
-            TestCase tc = caseMap.get(e.getKey());
-            item.setCaseName(tc == null ? "用例#" + e.getKey() : tc.getName());
-            item.setFailedCount(e.getValue().size());
-            item.setLastDetailId(e.getValue().get(e.getValue().size() - 1).getId());
-            item.setLastError(e.getValue().stream()
+            item.setCaseId(last.getCaseId());
+            item.setScenarioId(last.getScenarioId());
+            item.setCaseName(targetName(last, caseMap));
+            item.setFailedCount(items.size());
+            item.setLastDetailId(last.getId());
+            item.setLastError(items.stream()
                     .map(ExecutionDetail::getErrorMessage)
                     .filter(s -> s != null && !s.isBlank())
                     .findFirst().orElse(null));
@@ -138,12 +140,8 @@ public class ReportServiceImpl implements ReportService {
             g.setError(e.getKey());
             g.setCount(e.getValue().size());
             g.setCases(e.getValue().stream()
-                    .map(ExecutionDetail::getCaseId)
+                    .map(d -> targetName(d, caseMap))
                     .distinct()
-                    .map(id -> {
-                        TestCase tc = caseMap.get(id);
-                        return tc == null ? "用例#" + id : tc.getName();
-                    })
                     .limit(5).toList());
             return g;
         }).sorted(Comparator.comparing(ReportVO.ErrorGroup::getCount).reversed())
@@ -152,9 +150,26 @@ public class ReportServiceImpl implements ReportService {
         return vo;
     }
 
+    /** 失败归组键：接口执行按用例ID，UI 执行按场景ID（场景被删除后按 scenarioId 为空的兜底键归组） */
+    private String targetKey(ExecutionDetail detail) {
+        return detail.getCaseId() != null ? "case:" + detail.getCaseId() : "scenario:" + detail.getScenarioId();
+    }
+
+    /** 失败对象展示名：接口执行取用例名，UI 执行取场景名快照 */
+    private String targetName(ExecutionDetail detail, Map<Long, TestCase> caseMap) {
+        if (detail.getCaseId() != null) {
+            TestCase testCase = caseMap.get(detail.getCaseId());
+            return testCase == null ? "用例#" + detail.getCaseId() : testCase.getName();
+        }
+        String scenarioName = detail.getScenarioName();
+        return scenarioName == null || scenarioName.isBlank()
+                ? "场景#" + detail.getScenarioId() : scenarioName;
+    }
+
     private Map<Long, TestCase> loadCaseMap(List<ExecutionDetail> details) {
         List<Long> caseIds = details.stream()
-                .map(ExecutionDetail::getCaseId).distinct().toList();
+                .map(ExecutionDetail::getCaseId)
+                .filter(Objects::nonNull).distinct().toList();
         if (caseIds.isEmpty()) {
             return Map.of();
         }

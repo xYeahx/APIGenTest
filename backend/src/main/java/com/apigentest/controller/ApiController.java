@@ -1,11 +1,13 @@
 package com.apigentest.controller;
 
 import com.apigentest.common.Result;
+import com.apigentest.dto.ApiTranslateDTO;
 import com.apigentest.dto.BatchDeleteDTO;
 import com.apigentest.dto.ImportRequestDTO;
 import com.apigentest.service.ApiService;
 import com.apigentest.vo.ApiCoverageVO;
 import com.apigentest.vo.ApiInfoVO;
+import com.apigentest.vo.ApiNameVO;
 import com.apigentest.vo.ImportResultVO;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import jakarta.validation.Valid;
@@ -19,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api")
@@ -70,5 +74,11 @@ public class ApiController {
     public Result<Void> batchDelete(@RequestBody BatchDeleteDTO dto) {
         apiService.batchDelete(dto.getIds());
         return Result.ok();
+    }
+
+    /** AI 生成中文接口名称（一次一批，前端分批调用） */
+    @PostMapping("/apis/translate-summaries")
+    public Result<List<ApiNameVO>> translateSummaries(@Valid @RequestBody ApiTranslateDTO dto) {
+        return Result.ok(apiService.translateSummaries(dto.getIds()));
     }
 }

@@ -14,6 +14,12 @@ public class ExecutionDetailVO {
 
     private Long caseId;
 
+    /** UI 场景ID（exec_type=2 时有效，场景删除后为空） */
+    private Long scenarioId;
+
+    /** UI 场景名快照（场景删除后历史明细仍可读） */
+    private String scenarioName;
+
     /** 用例名（列表展示用） */
     private String caseName;
 
@@ -40,6 +46,8 @@ public class ExecutionDetailVO {
         vo.setId(d.getId());
         vo.setExecutionId(d.getExecutionId());
         vo.setCaseId(d.getCaseId());
+        vo.setScenarioId(d.getScenarioId());
+        vo.setScenarioName(d.getScenarioName());
         vo.setCaseName(caseName);
         vo.setMethod(method);
         vo.setUrlTemplate(urlTemplate);

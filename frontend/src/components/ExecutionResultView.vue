@@ -1,9 +1,17 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { getExecution, listExecutionDetails, getExecutionDetail, debugRunCase } from '../api/execution'
 import { getCaseDetail } from '../api/case'
 import { listEnvironments } from '../api/environment'
 import FailureAnalysisDialog from './FailureAnalysisDialog.vue'
+import ResultSummary from './ResultSummary.vue'
+import UiStepTimeline from './UiStepTimeline.vue'
+import StatusTag from './StatusTag.vue'
+import MethodTag from './MethodTag.vue'
+import DataToolbar from './DataToolbar.vue'
+import EmptyState from './EmptyState.vue'
+import ErrorState from './ErrorState.vue'
+import { formatDateTime } from '../utils/datetime'
 
 const props = defineProps({
   executionId: { type: Number, required: true },
@@ -11,9 +19,15 @@ const props = defineProps({
   readonly: { type: Boolean, default: false },
 })
 
+const emit = defineEmits(['rerun'])
+
 const summary = ref(null)
+// UI 执行（exec_type=2）的明细是「场景」，列名与可用操作都不同
+const isUi = computed(() => summary.value?.execType === 2)
 const details = ref([])
 const detailTotal = ref(0)
+const loadError = ref(false)
+const retrying = ref(false)
 const detailLoading = ref(false)
 const detailQuery = ref({ page: 1, size: 10, status: null })
 const drawerVisible = ref(false)
@@ -30,21 +44,27 @@ const debugForm = ref({ environmentId: null, headers: '', queryParams: '', body:
 const debugResult = ref(null)
 const debugCaseDetail = ref(null)
 
-const statusText = { 1: '通过', 2: '失败', 3: '异常' }
-const statusType = { 1: 'success', 2: 'danger', 3: 'warning' }
-const triggerText = { 1: '手动', 2: '定时', 3: 'CI' }
-const methodType = (m) =>
-  ({ GET: '', POST: 'success', PUT: 'warning', DELETE: 'danger', PATCH: 'info' })[m] || 'info'
+// 抽屉内的分区 Tab
+const detailTab = ref('req')
+
+// 步骤时间线：UI 执行的主要问题定位入口
+const stepVisible = ref(false)
+const stepDetailId = ref(null)
+
+function openSteps(row) {
+  stepDetailId.value = row.id
+  stepVisible.value = true
+}
+
+// 执行状态 → StatusTag 字典键
+const detailStatus = (s) => ({ 1: 'passed', 2: 'failed', 3: 'error' })[s] || 'pending'
+// 未通过的明细行左侧加一道红条，便于在长列表里扫读
+const rowClass = ({ row }) => (row.status === 1 ? '' : 'row-not-passed')
 
 function fmtDuration(ms) {
   if (ms == null) return '—'
   if (ms < 1000) return `${ms} ms`
   return `${(ms / 1000).toFixed(2)} s`
-}
-
-function fmtTime(t) {
-  if (!t) return '—'
-  return String(t).replace('T', ' ').substring(0, 19)
 }
 
 async function loadSummary() {
@@ -64,15 +84,23 @@ async function loadDetails() {
 }
 
 async function refresh() {
-  const s = await loadSummary()
-  await loadDetails()
-  if (props.autoRefresh && s.status === 0) {
-    timer = setTimeout(refresh, 1000)
+  try {
+    const s = await loadSummary()
+    await loadDetails()
+    loadError.value = false
+    if (props.autoRefresh && s.status === 0) {
+      timer = setTimeout(refresh, 1000)
+    }
+  } catch (e) {
+    // 轮询期间出错就停在这里：让用户看到可重试的错误态，
+    // 而不是每秒弹一次提示，也不是永远转圈
+    loadError.value = true
   }
 }
 
 async function openDetail(row) {
   drawerVisible.value = true
+  detailTab.value = 'req'
   currentDetail.value = null
   currentDetail.value = await getExecutionDetail(props.executionId, row.id)
 }
@@ -80,6 +108,12 @@ async function openDetail(row) {
 function openAnalysis(row) {
   analysisDetailId.value = row.id
   analysisVisible.value = true
+}
+
+// 归因后重新执行：向上通知父组件刷新执行历史/报告
+function onAnalysisRerun() {
+  // 通过自定义事件上抛，父组件可据此刷新
+  emit('rerun')
 }
 
 function onStatusChange() {
@@ -138,9 +172,14 @@ async function handleDebugRun() {
   }
 }
 
-function fmtDebugTime(t) {
-  if (!t) return '—'
-  return String(t).replace('T', ' ').substring(0, 19)
+// 错误态上的重试：单独包一层，让按钮能显示「正在重试」
+async function retry() {
+  retrying.value = true
+  try {
+    await refresh()
+  } finally {
+    retrying.value = false
+  }
 }
 
 onMounted(refresh)
@@ -151,105 +190,90 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <!-- 汇总 -->
-    <el-row v-if="summary" :gutter="12">
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">状态</div>
-          <el-tag :type="summary.status === 0 ? 'primary' : 'success'">
-            {{ summary.status === 0 ? '执行中' : '已完成' }}
-          </el-tag>
-        </el-card>
-      </el-col>
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">用例总数</div>
-          <div class="stat-value">{{ summary.totalCases }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">通过</div>
-          <div class="stat-value" style="color: #67c23a">{{ summary.passed }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">失败 / 异常</div>
-          <div class="stat-value" style="color: #f56c6c">{{ summary.failed }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">通过率</div>
-          <div class="stat-value">{{ summary.passRate ?? 0 }}%</div>
-        </el-card>
-      </el-col>
-      <el-col :span="4">
-        <el-card shadow="never" style="text-align: center">
-          <div class="stat-label">耗时</div>
-          <div class="stat-value" style="font-size: 15px">{{ fmtDuration(summary.durationMs) }}</div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <div v-if="summary" style="margin-top: 12px; color: #909399; font-size: 12px">
-      触发方式：{{ triggerText[summary.triggerType] || summary.triggerType }} · 开始于
-      {{ fmtTime(summary.startedAt) }} · 结束于 {{ fmtTime(summary.finishedAt) }} ·
-      已完成 {{ summary.detailCount }} / {{ summary.totalCases }} 条
-    </div>
+    <!-- 汇总：六张等权卡片压成一条「圆环 + 计数」结果条 -->
+    <ResultSummary
+      v-if="summary"
+      :status="summary.status"
+      :total-cases="summary.totalCases"
+      :passed="summary.passed"
+      :failed="summary.failed"
+      :pass-rate="summary.passRate"
+      :duration-ms="summary.durationMs"
+      :detail-count="summary.detailCount"
+      :started-at="summary.startedAt"
+      :finished-at="summary.finishedAt"
+      :trigger-type="summary.triggerType"
+    />
+    <ErrorState
+      v-else-if="loadError"
+      description="执行结果没能加载出来，重试一次即可"
+      :retrying="retrying"
+      @retry="retry"
+    />
+    <el-skeleton v-else animated>
+      <template #template>
+        <el-skeleton-item variant="rect" class="summary-skeleton" />
+      </template>
+    </el-skeleton>
 
     <!-- 明细 -->
-    <div class="toolbar" style="margin-top: 12px">
-      <el-select
-        v-model="detailQuery.status"
-        placeholder="全部状态"
-        clearable
-        style="width: 130px"
-        @change="onStatusChange"
-      >
-        <el-option label="通过" :value="1" />
-        <el-option label="失败" :value="2" />
-        <el-option label="异常" :value="3" />
-      </el-select>
-      <span style="color: #909399; font-size: 13px">共 {{ detailTotal }} 条用例明细</span>
-    </div>
+    <DataToolbar class="detail-toolbar">
+      <template #left>
+        <el-select
+          v-model="detailQuery.status"
+          placeholder="全部状态"
+          clearable
+          style="width: 130px"
+          @change="onStatusChange"
+        >
+          <el-option label="通过" :value="1" />
+          <el-option label="失败" :value="2" />
+          <el-option label="异常" :value="3" />
+        </el-select>
+        <span class="toolbar-note">共 {{ detailTotal }} 条{{ isUi ? '场景' : '用例' }}明细</span>
+      </template>
+    </DataToolbar>
 
-    <el-table v-loading="detailLoading" :data="details" size="small" border style="margin-top: 8px">
-      <el-table-column label="用例名" min-width="160" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.caseName || "用例已删除" }}</template>
+    <el-table
+      v-loading="detailLoading"
+      :data="details"
+      size="small"
+      class="detail-table"
+      :row-class-name="rowClass"
+    >
+      <el-table-column :label="isUi ? '场景名' : '用例名'" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ isUi ? (row.scenarioName || '场景已删除') : (row.caseName || '用例已删除') }}
+          </template>
         </el-table-column>
-      <el-table-column label="方法" width="80">
-        <template #default="{ row }">
-          <el-tag :type="methodType(row.method)" size="small">{{ row.method }}</el-tag>
-        </template>
+      <el-table-column v-if="!isUi" label="方法" width="80">
+        <template #default="{ row }"><MethodTag :method="row.method" /></template>
       </el-table-column>
-      <el-table-column prop="urlTemplate" label="请求地址" min-width="190" show-overflow-tooltip>
+      <el-table-column v-if="!isUi" prop="urlTemplate" label="请求地址" min-width="170" show-overflow-tooltip>
         <template #default="{ row }"><code style="font-size: 12px">{{ row.urlTemplate }}</code></template>
       </el-table-column>
       <el-table-column label="状态" width="80">
-        <template #default="{ row }">
-          <el-tag :type="statusType[row.status]" size="small">{{ statusText[row.status] }}</el-tag>
-        </template>
+        <template #default="{ row }"><StatusTag :status="detailStatus(row.status)" /></template>
       </el-table-column>
-      <el-table-column prop="retryCount" label="重试" width="60" align="center" />
+      <el-table-column v-if="!isUi" prop="retryCount" label="重试" width="60" align="center" />
       <el-table-column label="耗时" width="90">
         <template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template>
       </el-table-column>
-      <el-table-column prop="errorMessage" label="错误信息" min-width="180" show-overflow-tooltip>
+      <el-table-column prop="errorMessage" label="错误信息" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">
-          <span v-if="row.errorMessage" style="color: #f56c6c">{{ row.errorMessage }}</span>
-          <span v-else style="color: #c0c4cc">—</span>
+          <span v-if="row.errorMessage" class="error-text">{{ row.errorMessage }}</span>
+          <span v-else class="muted">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="120" fixed="right">
+      <el-table-column label="操作" min-width="112" fixed="right">
         <template #default="{ row }">
           <el-button size="small" link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button v-if="isUi" size="small" link type="primary" @click="openSteps(row)">步骤</el-button>
           <el-button v-if="row.status !== 1 && !readonly" size="small" link type="warning" @click="openAnalysis(row)">归因</el-button>
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty description="暂无明细" :image-size="60" />
+        <EmptyState icon="VideoPlay" title="暂无明细" description="执行开始后明细会实时刷新" />
       </template>
     </el-table>
 
@@ -264,39 +288,52 @@ onBeforeUnmount(() => {
     />
 
     <!-- 明细详情抽屉 -->
-    <el-drawer v-model="drawerVisible" title="执行明细" size="45%">
-      <div v-if="currentDetail">
-        <el-descriptions :column="1" border size="small">
-          <el-descriptions-item label="用例名">{{ currentDetail.caseName || "用例已删除" }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag :type="statusType[currentDetail.status]" size="small">
-              {{ statusText[currentDetail.status] }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ fmtDuration(currentDetail.durationMs) }}</el-descriptions-item>
-          <el-descriptions-item label="重试次数">{{ currentDetail.retryCount }}</el-descriptions-item>
-        </el-descriptions>
+    <el-drawer v-model="drawerVisible" title="执行明细" size="48%">
+      <div v-if="currentDetail" class="detail-drawer">
+        <header class="dd-head">
+          <div class="dd-title">
+            {{ isUi ? (currentDetail.scenarioName || '场景已删除') : (currentDetail.caseName || '用例已删除') }}
+          </div>
+          <StatusTag :status="detailStatus(currentDetail.status)" />
+        </header>
 
-        <h4 class="block-title">请求</h4>
-        <pre class="detail-pre">{{ currentDetail.requestText || '（无请求记录）' }}</pre>
+        <div class="dd-meta">
+          <MethodTag v-if="currentDetail.method" :method="currentDetail.method" />
+          <span>耗时 <b class="tnum">{{ fmtDuration(currentDetail.durationMs) }}</b></span>
+          <span v-if="!isUi">重试 <b class="tnum">{{ currentDetail.retryCount }}</b> 次</span>
+        </div>
 
-        <h4 class="block-title">响应</h4>
-        <pre class="detail-pre">{{ currentDetail.responseText || '（无响应）' }}</pre>
+        <!-- 长报文分栏展示：不必再翻过整段请求才能看到响应 -->
+        <el-tabs v-model="detailTab" class="detail-tabs">
+          <el-tab-pane label="请求" name="req">
+            <pre class="detail-pre">{{ currentDetail.requestText || '（无请求记录）' }}</pre>
+          </el-tab-pane>
+          <el-tab-pane label="响应" name="res">
+            <pre class="detail-pre">{{ currentDetail.responseText || '（无响应）' }}</pre>
+          </el-tab-pane>
+          <el-tab-pane v-if="currentDetail.errorMessage" label="错误" name="err">
+            <pre class="detail-pre error">{{ currentDetail.errorMessage }}</pre>
+          </el-tab-pane>
+        </el-tabs>
 
-        <template v-if="currentDetail.errorMessage">
-          <h4 class="block-title">错误信息</h4>
-          <pre class="detail-pre error">{{ currentDetail.errorMessage }}</pre>
-        </template>
-      <template v-if="currentDetail && currentDetail.caseId && !readonly">
-        <div style="margin-top: 16px; display: flex; align-items: center; gap: 8px">
-          <el-divider style="margin: 0" />
-          <el-button type="warning" plain @click="openDebug">
+        <div v-if="isUi && currentDetail.scenarioId !== null" class="dd-actions">
+          <el-button type="primary" plain @click="openSteps(currentDetail)">
+            <el-icon style="margin-right: 4px"><List /></el-icon>查看步骤时间线
+          </el-button>
+        </div>
+        <div v-else-if="currentDetail.caseId && !readonly" class="dd-actions">
+          <!-- 中性蓝而不是警示橙：重放只是「再看一次」，不是危险动作 -->
+          <el-button type="primary" plain @click="openDebug">
             <el-icon style="margin-right: 4px"><RefreshRight /></el-icon>调试重放（修改参数/断言后重跑）
           </el-button>
         </div>
-      </template>
       </div>
     </el-drawer>
+
+    <!-- UI 步骤时间线 -->
+    <el-dialog v-model="stepVisible" title="步骤时间线" width="min(860px, 94vw)" top="5vh" destroy-on-close>
+      <UiStepTimeline v-if="stepVisible && stepDetailId" :execution-id="executionId" :detail-id="stepDetailId" />
+    </el-dialog>
 
     <!-- 调试重放对话框 -->
     <el-dialog v-model="debugVisible" title="单条用例调试重放" width="720px" top="5vh" destroy-on-close>
@@ -324,12 +361,12 @@ onBeforeUnmount(() => {
         <el-button type="primary" :loading="debugSaving" @click="handleDebugRun">立即重跑</el-button>
       </template>
 
-      <div v-if="debugResult" style="margin-top: 4px; border-top: 1px solid #ebeef5; padding-top: 12px">
+      <div v-if="debugResult" style="margin-top: 4px; border-top: 1px solid var(--border); padding-top: 12px">
         <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px">
-          <el-tag :type="statusType[debugResult.status]" size="small">{{ statusText[debugResult.status] }}</el-tag>
-          <span style="color: #909399; font-size: 12px">耗时 {{ fmtDuration(debugResult.durationMs) }} · 重试 {{ debugResult.retryCount }} 次 · {{ fmtDebugTime(debugResult.createdAt) }}</span>
+          <StatusTag :status="detailStatus(debugResult.status)" />
+          <span class="dd-hint">耗时 {{ fmtDuration(debugResult.durationMs) }} · 重试 {{ debugResult.retryCount }} 次 · {{ formatDateTime(debugResult.createdAt) }}</span>
         </div>
-        <div v-if="debugResult.errorMessage" style="color: #f56c6c; font-size: 13px; margin-bottom: 8px">{{ debugResult.errorMessage }}</div>
+        <div v-if="debugResult.errorMessage" class="error-text" style="margin-bottom: 8px">{{ debugResult.errorMessage }}</div>
         <h4 class="block-title" style="margin-top: 4px">请求</h4>
         <pre class="detail-pre">{{ debugResult.requestText || '（无请求记录）' }}</pre>
         <h4 class="block-title">响应</h4>
@@ -337,46 +374,114 @@ onBeforeUnmount(() => {
       </div>
     </el-dialog>
 
-    <FailureAnalysisDialog v-if="analysisVisible" :detail-id="analysisDetailId" @close="analysisVisible = false" />
+    <FailureAnalysisDialog
+      v-if="analysisVisible"
+      :detail-id="analysisDetailId"
+      :project-id="summary?.projectId || null"
+      @close="analysisVisible = false"
+      @rerun="onAnalysisRerun"
+    />
   </div>
 </template>
 
 <style scoped>
-.stat-label {
-  color: #909399;
+.detail-toolbar {
+  margin-top: var(--sp-4);
+}
+
+/* 汇总条的首屏占位，高度与 ResultSummary 接近，数据回来时不跳版 */
+.summary-skeleton {
+  width: 100%;
+  height: 92px;
+}
+
+.detail-table {
+  margin-top: var(--sp-3);
+}
+
+/* 未通过的明细行：左侧 3px 红条，不整行染色 */
+.detail-table :deep(.el-table__row.row-not-passed) td:first-child {
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.dd-hint {
   font-size: 12px;
-  margin-bottom: 6px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
-.stat-value {
-  font-size: 20px;
+
+/* ---------------- 明细抽屉 ---------------- */
+.dd-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.dd-title {
+  font-size: 15px;
   font-weight: 600;
-  font-family: 'JetBrains Mono', Consolas, monospace;
+  color: var(--text-1);
+  word-break: break-all;
 }
-.toolbar {
+
+.dd-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+  margin-top: var(--sp-2);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-3);
 }
+
+.dd-meta b {
+  color: var(--text-1);
+}
+
+.detail-tabs {
+  margin-top: var(--sp-3);
+}
+
+.detail-tabs :deep(.el-tabs__header) {
+  margin-bottom: var(--sp-3);
+}
+
+.dd-actions {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
 .block-title {
-  margin: 16px 0 8px;
+  margin: var(--sp-4) 0 var(--sp-2);
   font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
 }
+
+/* 报文统一等宽展示 */
 .detail-pre {
-  max-height: 220px;
+  max-height: 320px;
   overflow: auto;
-  background: #f7f9fc;
-  border: 1px solid #e4e7ed;
-  border-radius: 6px;
-  padding: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
-  font-family: 'JetBrains Mono', Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-all;
 }
+
 .detail-pre.error {
-  background: #fef0f0;
-  border-color: #fde2e2;
-  color: #f56c6c;
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 </style>

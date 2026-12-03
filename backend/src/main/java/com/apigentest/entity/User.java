@@ -40,6 +40,9 @@ public class User {
     /** 1 启用 / 0 禁用 */
     private Integer status;
 
+    /** 令牌版本：+1 后该用户已签发的 JWT 全部失效（退出登录 / 重置密码） */
+    private Integer tokenVersion;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

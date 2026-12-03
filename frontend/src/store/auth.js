@@ -32,7 +32,13 @@ export const useAuthStore = defineStore('auth', {
       this.userInfo = { ...this.userInfo, ...patch }
       localStorage.setItem('userInfo', JSON.stringify(this.userInfo))
     },
-    logout() {
+    async logout() {
+      // 先请求服务端吊销（token_version +1，旧 token 立即失效），再清理本地状态
+      try {
+        await request.post('/auth/logout')
+      } catch (e) {
+        // token 已过期等情况下忽略，本地状态照常清理
+      }
       this.token = ''
       this.userInfo = null
       localStorage.removeItem('token')

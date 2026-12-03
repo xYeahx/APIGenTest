@@ -12,4 +12,13 @@ public interface FailureAnalysisService {
 
     /** 确认归因结果；category 为空表示确认 LLM 原分类，否则记录人工修正后的分类 */
     FailureAnalysisVO confirm(Long id, String category);
+
+    /**
+     * 依据归因结论对失败用例发起新一轮执行（测试闭环）：
+     * 由失败明细反查所属项目与用例，复用执行引擎按 caseIds 范围触发执行，返回新 executionId。
+     *
+     * @param detailId      失败执行明细 id
+     * @param environmentId 重新执行所使用的环境 id（修复后可能切换环境验证）
+     */
+    Long rerun(Long detailId, Long environmentId);
 }
